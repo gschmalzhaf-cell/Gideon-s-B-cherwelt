@@ -180,7 +180,35 @@ object ReadingStatsCalculator {
      * Berechnet lokal (100 % offline) einen Profil-Passgenauigkeits-Score (0–100)
      * samt deutscher Begründung anhand des Leseprofils (inkl. Reihen-Kontinuität & Universum).
      */
+    private var fitCacheProfile: ReadingProfile? = null
+    private val fitCache = HashMap<String, Pair<Int, String>>()
+
+    /**
+     * Memoisierte Variante von [computeLocalFitUncached]: Ergebnis pro Buch
+     * (id + updatedAt) gecacht; der Cache wird geleert, sobald sich das Profil ändert.
+     */
     fun computeLocalFit(
+        book: Book,
+        profile: ReadingProfile,
+        allBooks: List<Book> = emptyList()
+    ): Pair<Int, String> {
+        synchronized(fitCache) {
+            if (fitCacheProfile !== profile) {
+                fitCache.clear()
+                fitCacheProfile = profile
+            }
+            val key = "${book.id}_${book.updatedAt}"
+            fitCache[key]?.let { return it }
+            if (fitCache.size > 2000) fitCache.clear()
+        }
+        val result = computeLocalFitUncached(book, profile, allBooks)
+        synchronized(fitCache) {
+            fitCache["${book.id}_${book.updatedAt}"] = result
+        }
+        return result
+    }
+
+    private fun computeLocalFitUncached(
         book: Book,
         profile: ReadingProfile,
         allBooks: List<Book> = emptyList()

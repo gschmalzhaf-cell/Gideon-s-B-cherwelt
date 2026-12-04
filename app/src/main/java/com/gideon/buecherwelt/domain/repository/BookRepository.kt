@@ -9,6 +9,7 @@ import com.gideon.buecherwelt.data.local.TropeDao
 import com.gideon.buecherwelt.domain.model.Book
 import com.gideon.buecherwelt.domain.model.Trope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 class BookRepository(
@@ -17,7 +18,9 @@ class BookRepository(
 ) {
 
     fun observeBooks(): Flow<List<Book>> =
-        bookDao.observeBooks().map { list -> list.map { it.toDomain() } }
+        bookDao.observeBooks()
+            .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
 
     fun observeBook(id: Long): Flow<Book?> =
         bookDao.observeBook(id).map { it?.toDomain() }
@@ -148,6 +151,10 @@ class BookRepository(
         aiInsightsAt = book.aiInsightsAt,
         createdAt = book.createdAt,
         updatedAt = book.updatedAt,
+        currentPage = book.currentPage,
+        startedReadingAt = book.startedReadingAt,
+        lastReadAt = book.lastReadAt,
+        finishedAt = book.finishedAt,
         tropes = tropes.map { Trope(it.id, it.name, it.category, it.isCustom) }
     )
 
@@ -178,6 +185,10 @@ class BookRepository(
         aiFitReason = aiFitReason,
         aiInsightsAt = aiInsightsAt,
         createdAt = createdAt,
-        updatedAt = updatedAt
+        updatedAt = updatedAt,
+        currentPage = currentPage,
+        startedReadingAt = startedReadingAt,
+        lastReadAt = lastReadAt,
+        finishedAt = finishedAt
     )
 }

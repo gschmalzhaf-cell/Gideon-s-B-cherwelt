@@ -1,3 +1,21 @@
+## Gideon's Bücherwelt v1.8.0 – Lesefortschritt, neue Statistiken & Performance
+
+### 📖 Lesefortschritt pro Buch (Room v4 → v5)
+- Auf der Buchdetailseite gibt es jetzt einen **Lesefortschritt** (Slider „Seite X von Y (%)“, bzw. −10/+10/+50 ohne Seitenzahl). Statuswechsel setzen automatisch **Start- (`startedReadingAt`) und Fertig-Zeitpunkt (`finishedAt`)**; bei 100 % wird das Fertig-Datum gesetzt.
+
+### 📊 Neue Statistik-Sektionen („Lese-Chronik & Exlibris“)
+- **Lese-Chronik & Lesefortschritt**: gelesen pro Jahr, Ø Lesedauer pro Buch, gelesene Seiten gesamt, Lesepult-Fortschritt
+- **Status-Übersicht**, **Erscheinungsjahre (Dekaden)**, **Sprachen**, **„Neu im Regal“ pro Monat** (aus Erfassungsdatum)
+- **Bewertungs-Histogramm (1–5 ★)**, **Ø Spice & Ø Seiten pro Genre**, **Stimmungsprofil** (Top-Stimmungen & Pacing, lokal erkannt)
+- **Datenqualität**: Bücher ohne Cover/Seitenzahl/Bewertung/Genre/Klappentext – inkl. Tipp zur Auto-Anreicherung
+
+### ⚡ Performance
+- `distinctUntilChanged()` auf den Room-Flows (`observeBooks`, `observeAll`) – keine unnötigen Recompositionen mehr bei jedem DB-Update
+- Bibliotheks-Filter als `derivedStateOf` mit Feld-Tracking (kein Neu-Rechnen bei jedem Enrichment-Tick) + memoizierter Profil-Fit-Score
+- `LazyVerticalGrid`: `contentType` für Full-Span-Items & Bücher + `Modifier.animateItem()` für flüssige Änderungen
+
+---
+
 ## Gideon's Bücherwelt v1.7.4 – Cover-Scan mit Internet-Recherche als Fallback
 
 ### 🌐 Neu: Websuche, wenn das Cover nicht erkannt wird

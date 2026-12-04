@@ -35,5 +35,9 @@ data class BookEntity(
     val aiFitReason: String? = null,
     val aiInsightsAt: Long = 0L,
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val currentPage: Int = 0,
+    val startedReadingAt: Long = 0L,
+    val lastReadAt: Long = 0L,
+    val finishedAt: Long = 0L
 )

@@ -291,9 +291,38 @@ class BookDetailViewModel(
         viewModelScope.launch {
             val current = book.value ?: return@launch
             if (current.status == newStatus) return@launch
+            val now = System.currentTimeMillis()
             val updated = current.copy(
                 status = newStatus,
-                updatedAt = System.currentTimeMillis()
+                startedReadingAt = if (newStatus == ReadingStatus.READING && current.startedReadingAt == 0L) {
+                    now
+                } else {
+                    current.startedReadingAt
+                },
+                finishedAt = if (newStatus == ReadingStatus.READ) now else 0L,
+                updatedAt = now
+            )
+            bookRepository.update(updated, current.tropes.map { it.id }.toSet())
+        }
+    }
+
+    fun setReadingProgress(page: Int) {
+        viewModelScope.launch {
+            val current = book.value ?: return@launch
+            val max = current.pageCount ?: 0
+            val p = page.coerceIn(0, if (max > 0) max else Int.MAX_VALUE)
+            if (p == current.currentPage) return@launch
+            val now = System.currentTimeMillis()
+            val updated = current.copy(
+                currentPage = p,
+                lastReadAt = now,
+                startedReadingAt = if (current.startedReadingAt == 0L && current.status == ReadingStatus.READING) {
+                    now
+                } else {
+                    current.startedReadingAt
+                },
+                finishedAt = if (max > 0 && p >= max) now else current.finishedAt,
+                updatedAt = now
             )
             bookRepository.update(updated, current.tropes.map { it.id }.toSet())
         }

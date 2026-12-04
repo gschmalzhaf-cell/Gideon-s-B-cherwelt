@@ -53,6 +53,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -449,6 +450,46 @@ fun BookDetailScreen(
                                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                     )
                                 )
+                            }
+                        }
+
+                        // Lesefortschritt (Seite X von Y)
+                        val totalPages = current.pageCount
+                        if (totalPages != null && totalPages > 0) {
+                            var sliderPos by remember(current.id, current.currentPage) {
+                                mutableStateOf(current.currentPage.toFloat())
+                            }
+                            val shownPage = sliderPos.toInt().coerceIn(0, totalPages)
+                            val pct = shownPage * 100 / totalPages
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "Lesefortschritt: Seite $shownPage von $totalPages ($pct %)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Slider(
+                                value = sliderPos,
+                                onValueChange = { sliderPos = it },
+                                onValueChangeFinished = { viewModel.setReadingProgress(shownPage) },
+                                valueRange = 0f..totalPages.toFloat(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else if (current.currentPage > 0) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Lesefortschritt: Seite ${current.currentPage}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(onClick = { viewModel.setReadingProgress(current.currentPage - 10) }) { Text("−10") }
+                                OutlinedButton(onClick = { viewModel.setReadingProgress(current.currentPage + 10) }) { Text("+10") }
+                                OutlinedButton(onClick = { viewModel.setReadingProgress(current.currentPage + 50) }) { Text("+50") }
                             }
                         }
 

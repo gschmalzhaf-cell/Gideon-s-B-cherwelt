@@ -67,75 +67,103 @@ data class LibraryUiState(
             semanticActive
 
     val filtered: List<Book>
-        get() {
-            val ids = if (semanticActive) semanticIds else null
-            // Mehrere Suchbegriffe (per Leerzeichen getrennt) werden UND-verknüpft:
-            // jeder Begriff muss in mindestens einem Feld des Buchs vorkommen.
-            val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-            val qIsbnAll = isbnComparable(query)
-            val matched = books.filter { book ->
-                val bookIsbn = isbnComparable(book.isbn ?: "")
-                val matchesQuery = terms.isEmpty() ||
-                    (qIsbnAll.length >= 10 && bookIsbn.contains(qIsbnAll)) ||
-                    terms.all { term ->
-                        val termIsbn = isbnComparable(term)
-                        book.title.contains(term, ignoreCase = true) ||
-                            book.subtitle.contains(term, ignoreCase = true) ||
-                            book.author.contains(term, ignoreCase = true) ||
-                            book.seriesName.contains(term, ignoreCase = true) ||
-                            book.universeName.contains(term, ignoreCase = true) ||
-                            book.genre.contains(term, ignoreCase = true) ||
-                            book.subgenre.contains(term, ignoreCase = true) ||
-                            book.publisher.contains(term, ignoreCase = true) ||
-                            book.notes.contains(term, ignoreCase = true) ||
-                            book.description.contains(term, ignoreCase = true) ||
-                            book.tropes.any { it.name.contains(term, ignoreCase = true) } ||
-                            (termIsbn.length >= 4 && bookIsbn.contains(termIsbn))
-                    }
+        get() = computeFiltered(
+            books = books,
+            profile = profile,
+            semanticActive = semanticActive,
+            semanticIds = semanticIds,
+            query = query,
+            genre = genre,
+            status = status,
+            minRating = minRating,
+            trope = trope,
+            series = series,
+            universe = universe,
+            sortOrder = sortOrder
+        )
+}
 
-                (ids == null || book.id in ids) &&
-                    matchesQuery &&
-                    (genre == null || book.genre == genre) &&
-                    (status == null || book.status == status) &&
-                    (minRating == 0 || (book.rating ?: 0) >= minRating) &&
-                    (trope == null || book.tropes.any { it.name == trope }) &&
-                    (series == null || book.seriesName.equals(series, ignoreCase = true)) &&
-                    (universe == null || book.universeName.equals(universe, ignoreCase = true))
+internal fun computeFiltered(
+    books: List<Book>,
+    profile: ReadingProfile,
+    semanticActive: Boolean,
+    semanticIds: Set<Long>?,
+    query: String,
+    genre: String?,
+    status: ReadingStatus?,
+    minRating: Int,
+    trope: String?,
+    series: String?,
+    universe: String?,
+    sortOrder: LibrarySortOrder
+): List<Book> {
+    val ids = if (semanticActive) semanticIds else null
+    // Mehrere Suchbegriffe (per Leerzeichen getrennt) werden UND-verknüpft:
+    // jeder Begriff muss in mindestens einem Feld des Buchs vorkommen.
+    val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val qIsbnAll = isbnComparable(query)
+    val matched = books.filter { book ->
+        val bookIsbn = isbnComparable(book.isbn ?: "")
+        val matchesQuery = terms.isEmpty() ||
+            (qIsbnAll.length >= 10 && bookIsbn.contains(qIsbnAll)) ||
+            terms.all { term ->
+                val termIsbn = isbnComparable(term)
+                book.title.contains(term, ignoreCase = true) ||
+                    book.subtitle.contains(term, ignoreCase = true) ||
+                    book.author.contains(term, ignoreCase = true) ||
+                    book.seriesName.contains(term, ignoreCase = true) ||
+                    book.universeName.contains(term, ignoreCase = true) ||
+                    book.genre.contains(term, ignoreCase = true) ||
+                    book.subgenre.contains(term, ignoreCase = true) ||
+                    book.publisher.contains(term, ignoreCase = true) ||
+                    book.notes.contains(term, ignoreCase = true) ||
+                    book.description.contains(term, ignoreCase = true) ||
+                    book.tropes.any { it.name.contains(term, ignoreCase = true) } ||
+                    (termIsbn.length >= 4 && bookIsbn.contains(termIsbn))
             }
 
-            if (semanticActive && semanticIds != null) {
-                val orderMap = semanticIds.withIndex().associate { it.value to it.index }
-                return matched.sortedBy { orderMap[it.id] ?: Int.MAX_VALUE }
-            }
+        (ids == null || book.id in ids) &&
+            matchesQuery &&
+            (genre == null || book.genre == genre) &&
+            (status == null || book.status == status) &&
+            (minRating == 0 || (book.rating ?: 0) >= minRating) &&
+            (trope == null || book.tropes.any { it.name == trope }) &&
+            (series == null || book.seriesName.equals(series, ignoreCase = true)) &&
+            (universe == null || book.universeName.equals(universe, ignoreCase = true))
+    }
 
-            return when (sortOrder) {
-                LibrarySortOrder.RECENT -> matched.sortedByDescending { maxOf(it.updatedAt, it.createdAt, it.id) }
-                LibrarySortOrder.TITLE -> matched.sortedBy { it.title.lowercase() }
-                LibrarySortOrder.AUTHOR -> matched.sortedWith(
-                    compareBy<Book> { it.author.ifBlank { "zzz" }.lowercase() }
-                        .thenBy { it.seriesName.lowercase() }
-                        .thenBy { it.seriesIndex ?: Int.MAX_VALUE }
-                        .thenBy { it.title.lowercase() }
-                )
-                LibrarySortOrder.RATING -> matched.sortedWith(
-                    compareByDescending<Book> { it.rating ?: 0 }
-                        .thenByDescending { it.aiFitScore ?: ReadingStatsCalculator.computeLocalFit(it, profile).first }
-                        .thenBy { it.title.lowercase() }
-                )
-                LibrarySortOrder.SERIES -> matched.sortedWith(
-                    compareBy<Book> {
-                        it.seriesName.ifBlank { it.universeName.ifBlank { "zzz" } }.lowercase()
-                    }
-                        .thenBy { it.seriesIndex ?: Int.MAX_VALUE }
-                        .thenBy { it.title.lowercase() }
-                )
-                LibrarySortOrder.FIT_SCORE -> matched.sortedWith(
-                    compareByDescending<Book> {
-                        it.aiFitScore ?: ReadingStatsCalculator.computeLocalFit(it, profile).first
-                    }.thenByDescending { it.rating ?: 0 }
-                )
+    if (semanticActive && semanticIds != null) {
+        val orderMap = semanticIds.withIndex().associate { it.value to it.index }
+        return matched.sortedBy { orderMap[it.id] ?: Int.MAX_VALUE }
+    }
+
+    return when (sortOrder) {
+        LibrarySortOrder.RECENT -> matched.sortedByDescending { maxOf(it.updatedAt, it.createdAt, it.id) }
+        LibrarySortOrder.TITLE -> matched.sortedBy { it.title.lowercase() }
+        LibrarySortOrder.AUTHOR -> matched.sortedWith(
+            compareBy<Book> { it.author.ifBlank { "zzz" }.lowercase() }
+                .thenBy { it.seriesName.lowercase() }
+                .thenBy { it.seriesIndex ?: Int.MAX_VALUE }
+                .thenBy { it.title.lowercase() }
+        )
+        LibrarySortOrder.RATING -> matched.sortedWith(
+            compareByDescending<Book> { it.rating ?: 0 }
+                .thenByDescending { it.aiFitScore ?: ReadingStatsCalculator.computeLocalFit(it, profile).first }
+                .thenBy { it.title.lowercase() }
+        )
+        LibrarySortOrder.SERIES -> matched.sortedWith(
+            compareBy<Book> {
+                it.seriesName.ifBlank { it.universeName.ifBlank { "zzz" } }.lowercase()
             }
-        }
+                .thenBy { it.seriesIndex ?: Int.MAX_VALUE }
+                .thenBy { it.title.lowercase() }
+        )
+        LibrarySortOrder.FIT_SCORE -> matched.sortedWith(
+            compareByDescending<Book> {
+                it.aiFitScore ?: ReadingStatsCalculator.computeLocalFit(it, profile).first
+            }.thenByDescending { it.rating ?: 0 }
+        )
+    }
 }
 
 class LibraryViewModel(

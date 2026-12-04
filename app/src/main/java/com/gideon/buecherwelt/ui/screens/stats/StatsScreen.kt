@@ -64,6 +64,7 @@ fun StatsScreen(
     val profile = uiState.profile
     val dna = uiState.readingDna
     val seriesProgress = uiState.seriesProgress
+    val extras = uiState.extras
 
     Scaffold(
         topBar = {
@@ -506,6 +507,118 @@ fun StatsScreen(
                     }
                 }
             }
+            item {
+                SectionHeader("Lese-Chronik & Lesefortschritt")
+                StatCard {
+                    val ch = extras.chronicle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Gelesen (gesamt)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${ch.readPerYear.sumOf { it.second }} Bücher",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (ch.readPerYear.isNotEmpty()) {
+                        StatBars(ch.readPerYear.map { "${it.first}" to it.second }, suffix = "×")
+                    }
+                    if (ch.avgDaysPerBook != null) {
+                        Text(
+                            "Ø Lesedauer pro Buch: ${"%.1f".format(ch.avgDaysPerBook)} Tage",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        "Gelesene Seiten (Fortschritt) gesamt: ${ch.pagesReadTotal}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val prog = if (ch.avgProgressReadingPct != null) " · Ø ${ch.avgProgressReadingPct} %" else ""
+                    Text(
+                        "Aktuell auf dem Lesepult: ${ch.currentlyReading}$prog",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            item {
+                SectionHeader("Status-Übersicht")
+                StatCard {
+                    StatBars(ReadingStatus.entries.map { it.label to (extras.statusCounts[it] ?: 0) })
+                }
+            }
+            if (extras.yearDecades.isNotEmpty()) {
+                item {
+                    SectionHeader("Erscheinungsjahre (Dekaden)")
+                    StatCard { StatBars(extras.yearDecades, suffix = "×") }
+                }
+            }
+            if (extras.languages.isNotEmpty()) {
+                item {
+                    SectionHeader("Sprachen")
+                    ChipList(extras.languages.map { "${it.first} (${it.second})" })
+                }
+            }
+            if (extras.addedPerMonth.size > 1) {
+                item {
+                    SectionHeader("Neu im Regal (pro Monat)")
+                    StatCard { StatBars(extras.addedPerMonth, suffix = "×") }
+                }
+            }
+            item {
+                SectionHeader("Bewertungen (1–5 ★)")
+                StatCard { StatBars(extras.ratingHistogram.map { "${it.first} ★" to it.second }) }
+            }
+            if (extras.avgSpicePerGenre.isNotEmpty() || extras.avgPagesPerGenre.isNotEmpty()) {
+                item {
+                    SectionHeader("Ø Spice & Seiten pro Genre")
+                    StatCard {
+                        if (extras.avgSpicePerGenre.isNotEmpty()) {
+                            Text("Ø Spice-Level", style = MaterialTheme.typography.labelMedium)
+                            ChipList(extras.avgSpicePerGenre.map { "${it.first}: ${"%.1f".format(it.second)} 🔥 (${it.third})" })
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        if (extras.avgPagesPerGenre.isNotEmpty()) {
+                            Text("Ø Seitenzahl", style = MaterialTheme.typography.labelMedium)
+                            ChipList(extras.avgPagesPerGenre.map { "${it.first}: ${it.second} S." })
+                        }
+                    }
+                }
+            }
+            if (extras.topMoods.isNotEmpty()) {
+                item {
+                    SectionHeader("Stimmungsprofil (lokal erkannt)")
+                    StatCard {
+                        Text("Top-Stimmungen", style = MaterialTheme.typography.labelMedium)
+                        ChipList(extras.topMoods.map { "${it.first} (${it.second})" })
+                        if (extras.pacingDistribution.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Pacing", style = MaterialTheme.typography.labelMedium)
+                            StatBars(extras.pacingDistribution)
+                        }
+                    }
+                }
+            }
+            item {
+                SectionHeader("Datenqualität (${extras.dataQuality.total} Bücher)")
+                StatCard {
+                    val dq = extras.dataQuality
+                    QualityRow("Ohne Cover", dq.missingCover)
+                    QualityRow("Ohne Seitenzahl", dq.missingPages)
+                    QualityRow("Ohne Bewertung", dq.missingRating)
+                    QualityRow("Ohne Genre", dq.missingGenre)
+                    QualityRow("Ohne Klappentext", dq.missingDescription)
+                    Text(
+                        "Tipp: „Cover, Reihen & Details aktualisieren“ in der Bibliothek füllt Lücken automatisch.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
@@ -528,6 +641,68 @@ private fun ChipList(items: List<String>) {
                 shape = CircleShape
             )
         }
+    }
+}
+
+@Composable
+private fun StatCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun StatBars(data: List<Pair<String, Int>>, suffix: String = "") {
+    if (data.isEmpty()) {
+        Text("–", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val max = data.maxOf { it.second }.coerceAtLeast(1)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        data.forEach { (label, value) ->
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("$value$suffix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(3.dp))
+                LinearProgressIndicator(
+                    progress = { value.toFloat() / max },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualityRow(label: String, count: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            text = if (count == 0) "✓ alle vorhanden" else "$count fehlen",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (count == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        )
     }
 }
 

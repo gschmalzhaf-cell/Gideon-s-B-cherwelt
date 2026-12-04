@@ -37,7 +37,11 @@ data class Book(
     val aiInsightsAt: Long = 0,
     val tropes: List<Trope> = emptyList(),
     val createdAt: Long = 0,
-    val updatedAt: Long = 0
+    val updatedAt: Long = 0,
+    val currentPage: Int = 0,
+    val startedReadingAt: Long = 0,
+    val lastReadAt: Long = 0,
+    val finishedAt: Long = 0
 )
 
 data class WishlistItem(

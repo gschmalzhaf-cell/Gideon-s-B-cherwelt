@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.animateItem
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -48,7 +49,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontStyle
@@ -59,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.gideon.buecherwelt.data.local.ReadingStatus
 import com.gideon.buecherwelt.di.AppContainer
 import com.gideon.buecherwelt.domain.model.Book
 import com.gideon.buecherwelt.ui.components.AppTextField
@@ -162,12 +166,37 @@ fun LibraryScreen(
             }
         }
     ) { padding ->
-        val filtered = state.filtered
-        val readingBooks = state.readingBooks
-        val showReadingShowcase = readingBooks.isNotEmpty() &&
-            state.query.isBlank() &&
-            state.status == null &&
-            !state.semanticActive
+        // Abgeleitete Werte per derivedStateOf: Neu berechnen nur, wenn sich eines der
+        // gelesenen Felder wirklich ändert (z. B. nicht bei jedem Enrichment-Fortschritt).
+        val filtered by remember {
+            derivedStateOf {
+                computeFiltered(
+                    books = state.books,
+                    profile = state.profile,
+                    semanticActive = state.semanticActive,
+                    semanticIds = state.semanticIds,
+                    query = state.query,
+                    genre = state.genre,
+                    status = state.status,
+                    minRating = state.minRating,
+                    trope = state.trope,
+                    series = state.series,
+                    universe = state.universe,
+                    sortOrder = state.sortOrder
+                )
+            }
+        }
+        val readingBooks by remember {
+            derivedStateOf { state.books.filter { it.status == ReadingStatus.READING } }
+        }
+        val showReadingShowcase by remember {
+            derivedStateOf {
+                readingBooks.isNotEmpty() &&
+                    state.query.isBlank() &&
+                    state.status == null &&
+                    !state.semanticActive
+            }
+        }
 
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 110.dp),
@@ -179,7 +208,7 @@ fun LibraryScreen(
                 .padding(horizontal = 16.dp)
                 .fillMaxSize()
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(span = { GridItemSpan(maxLineSpan) }, contentType = "fullspan") {
                 Column {
                     FilterBar(
                         query = state.query,
@@ -342,7 +371,7 @@ fun LibraryScreen(
                 }
             }
             if (filtered.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "fullspan") {
                     EmptyState(
                         title = "Keine Bücher gefunden",
                         subtitle = if (state.semanticActive) {
@@ -369,14 +398,14 @@ fun LibraryScreen(
                 }
             } else {
                 if (showReadingShowcase) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(span = { GridItemSpan(maxLineSpan) }, contentType = "fullspan") {
                         ReadingDeskShowcase(
                             books = readingBooks,
                             onBookClick = { navController.navigate(Screen.BookDetail.create(it.id)) }
                         )
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "fullspan") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -396,10 +425,11 @@ fun LibraryScreen(
                         )
                     }
                 }
-                items(filtered, key = { it.id }) { book ->
+                items(filtered, key = { it.id }, contentType = { "book" }) { book ->
                     BookCard(
                         book = book,
-                        onClick = { navController.navigate(Screen.BookDetail.create(book.id)) }
+                        onClick = { navController.navigate(Screen.BookDetail.create(book.id)) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }

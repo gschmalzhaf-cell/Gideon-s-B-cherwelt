@@ -5,12 +5,15 @@ import com.gideon.buecherwelt.data.local.TropeEntity
 import com.gideon.buecherwelt.data.local.TropesCatalog
 import com.gideon.buecherwelt.domain.model.Trope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 class TropeRepository(private val tropeDao: TropeDao) {
 
     fun observeAll(): Flow<List<Trope>> =
-        tropeDao.observeAll().map { list -> list.map { it.toDomain() } }
+        tropeDao.observeAll()
+            .map { list -> list.map { it.toDomain() } }
+            .distinctUntilChanged()
 
     suspend fun getAll(): List<Trope> = tropeDao.getAll().map { it.toDomain() }
 
