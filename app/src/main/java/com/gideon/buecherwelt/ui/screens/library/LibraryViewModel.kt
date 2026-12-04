@@ -261,8 +261,14 @@ class LibraryViewModel(
                     enrichMessage = "Prüfe Cover, Reihen, Universen & Buchdetails…"
                 )
             }
+            var lastProgressUpdate = 0L
             val summary = bookEnrichmentService.refreshAllBooks(forceCovers = true) { done, total, _ ->
-                _state.update { it.copy(enrichProgress = done to total) }
+                // Fortschritt gedrosselt aktualisieren, damit die UI nicht pro Buch recomponiert
+                val now = System.currentTimeMillis()
+                if (done == total || done % 5 == 0 || now - lastProgressUpdate > 250) {
+                    lastProgressUpdate = now
+                    _state.update { it.copy(enrichProgress = done to total) }
+                }
             }
             val msg = buildString {
                 append("${summary.total} Bücher geprüft")
