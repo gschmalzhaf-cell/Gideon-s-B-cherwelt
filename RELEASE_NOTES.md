@@ -1,3 +1,12 @@
+## Gideon's Bücherwelt v1.8.2 – Händler-Links als Buchquelle (Thalia, Hugendubel, GenialLokal & Co.)
+
+### 🏪 Buch per Link hinzufügen
+- Im „Buch hinzufügen“-Feld akzeptiert die App jetzt neben ISBN/ASIN auch **Links von Buchhandlungen**: **Thalia, Hugendubel, GenialLokal, Booklooker, Medimops, libri, bücher.de** sowie **Amazon** und **Goodreads** (URL → ID automatisch erkannt).
+- Ablauf: Seite wird geladen (CAPTCHA/Bot-Checks werden nie umgangen) → **ISBN aus URL oder Seite** hat Vorrang und wird gegen die Kataloge aufgelöst → sonst **og:title + Autor:in** mit Katalog-Anreicherung.
+- **Seiteninhalte als zusätzliche Detailquelle**: Klappentext (`og:description`), Cover (`og:image`), Seitenzahl („… Seiten“) und Erscheinungsjahr der Händlerseite werden in die Katalogdaten gemergt, soweit dort Lücken sind.
+
+---
+
 ## Gideon's Bücherwelt v1.8.1 – ASIN-Suche & KI-Buchdaten korrigiert (Bugfix-Release)
 
 ### 🔢 ASIN-Suche liefert endlich das richtige Buch

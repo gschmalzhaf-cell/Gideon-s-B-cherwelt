@@ -198,7 +198,7 @@ class AddBookViewModel(
                             error = if (isAsin) {
                                 "Zu dieser ASIN wurden keine Katalogdaten gefunden (Open Library id_amazon, Amazon-Produktseite, Audnex & Google Books geprüft). Tipp: Nutze die Titel-Suche oder fülle Titel + Autor:in mit KI aus."
                             } else {
-                                "Zu dieser ISBN wurden keine Daten gefunden (Google Books, Open Library, DNB, Apple Books & Goodreads geprüft). Tipp: Prüfe die Ziffern, nutze die Titel-Suche oder lege das Buch unten manuell an."
+                                "Zu dieser ISBN wurden keine Daten gefunden (Google Books, Open Library, DNB, Apple Books & Goodreads geprüft). Tipp: Prüfe die Ziffern, nutze die Titel-Suche, einen Händler-Link (Thalia, Hugendubel, GenialLokal…) oder lege das Buch unten manuell an."
                             }
                         )
                     }

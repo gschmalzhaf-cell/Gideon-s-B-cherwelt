@@ -300,7 +300,7 @@ fun AddBookScreen(
                             AppTextField(
                                 value = isbn,
                                 onValueChange = { isbn = it },
-                                label = { Text("ISBN / ASIN / Amazon-Link / Goodreads-ID") },
+                                label = { Text("ISBN / ASIN / Link (Amazon, Thalia, Hugendubel, GenialLokal, Goodreads…)") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )

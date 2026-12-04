@@ -30,12 +30,20 @@ class BookMetadataFetcher(
         val candidates = classifyIdentifier(effectiveInput)
         val slugTitleHint = extractAmazonSlugTitle(effectiveInput)
 
-        if (candidates.isEmpty() && slugTitleHint.isNullOrBlank()) {
+        if (candidates.isEmpty() && slugTitleHint.isNullOrBlank() && !isBookstoreUrl(effectiveInput)) {
             return@withContext FetchResult.Error(
-                "Ungültige Eingabe – erwartet ISBN (10/13 Zeichen), ASIN (z. B. B0…), Amazon-Link oder Goodreads-ID (Zahl)."
+                "Ungültige Eingabe – erwartet ISBN (10/13 Zeichen), ASIN (z. B. B0…), Händler-Link (Amazon, Thalia, Hugendubel, GenialLokal, Booklooker, Goodreads) oder Goodreads-ID (Zahl)."
             )
         }
         try {
+            // Händler-/Buchhandlungs-Link: Seite laden und Metadaten daraus ableiten
+            // (ISBN aus URL/Seite -> Katalog; sonst og:title/Autor:in -> Katalog-Anreicherung)
+            if (isBookstoreUrl(effectiveInput)) {
+                val fromPage = fetchBookstorePageMeta(effectiveInput)
+                if (fromPage != null && fromPage.title.isNotBlank()) {
+                    return@withContext FetchResult.Success(fromPage)
+                }
+            }
             for ((kind, value) in candidates) {
                 val metadata = when (kind) {
                     IdentifierKind.ISBN -> fetchIsbnMetadata(value)
@@ -511,6 +519,117 @@ class BookMetadataFetcher(
         }
         return null
     }
+
+    private val bookstoreHosts = listOf(
+        "thalia.de", "hugendubel.de", "geniallokal.de", "booklooker.de",
+        "medimops.de", "libri.de", "buecher.de", "amazon.", "goodreads.com", "storygraph.com"
+    )
+
+    private fun isBookstoreUrl(raw: String): Boolean {
+        val t = raw.trim().lowercase()
+        return t.startsWith("http") && bookstoreHosts.any { t.contains(it) }
+    }
+
+    /**
+     * Lädt eine Händler-/Buchhandlungs-Seite (Thalia, Hugendubel, GenialLokal, Booklooker,
+     * Medimops, Amazon, Goodreads …) und leitet Buch-Metadaten daraus ab:
+     * ISBN aus URL/Seite hat Vorrang (dann Katalog), sonst og:title + Autor:in mit
+     * Katalog-Anreicherung. Seiteninhalte (Klappentext, Cover, Seitenzahl, Jahr) werden
+     * als zusätzliche Detailquelle in die Katalogdaten gemergt.
+     */
+    private suspend fun fetchBookstorePageMeta(url: String): BookMetadata? {
+        val html = callApi { fetchHtml(url) } ?: return null
+        if (html.contains("captcha", ignoreCase = true) ||
+            html.contains("Robot Check", ignoreCase = true) ||
+            html.contains("validateCaptcha", ignoreCase = true)
+        ) return null
+
+        val metas = metaTags(html)
+        val pageTitle = decodeHtmlEntities(
+            (metas["og:title"] ?: titleTag(html).orEmpty())
+                .replace(Regex("\\s*[|–-]\\s*(?:Thalia|Hugendubel|GenialLokal|Booklooker|Medimops|bücher\\.de|Goodreads|Storygraph|Amazon)\\b.*$", RegexOption.IGNORE_CASE), "")
+                .trim()
+        )
+        val author = decodeHtmlEntities(metas["author"].orEmpty()).take(80)
+        val desc = decodeHtmlEntities(metas["og:description"] ?: metas["description"].orEmpty())
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(1200)
+        val cover = metas["og:image"]?.take(500)
+        val pagesFromPage = Regex("(\\d{2,5})\\s*(?:Seiten|pages)\\b", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)?.toIntOrNull()
+        val yearFromPage = Regex("\\b(19|20)\\d{2}\\b")
+            .find(metas["books:release_date"] ?: metas["datePublished"] ?: desc)?.value?.toIntOrNull()
+
+        // 1. ISBN aus URL oder Seite -> Katalog-Metadaten, angereichert um Seiten-Details
+        val isbn = normalizeIsbn(url)
+            ?: Regex("97[89][0-9\\-\\s]{9,16}[0-9Xx]").find(html)?.value?.let { normalizeIsbn(it) }
+        if (isbn != null) {
+            val byIsbn = fetchIsbnMetadata(isbn)
+            if (byIsbn != null && byIsbn.title.isNotBlank()) {
+                return byIsbn.copy(
+                    description = byIsbn.description.ifBlank { desc },
+                    coverUrl = byIsbn.coverUrl ?: cover,
+                    pageCount = byIsbn.pageCount ?: pagesFromPage,
+                    publishedYear = byIsbn.publishedYear ?: yearFromPage
+                ).enrichMetadata()
+            }
+        }
+
+        // 2. Sonst über Seitentitel + Autor:in im Katalog suchen, Seiten-Details mergen
+        if (pageTitle.isNotBlank() && pageTitle.length in 3..200) {
+            val base = searchAndRankByTitleAuthor(pageTitle, author, maxResults = 5).firstOrNull()
+                ?: BookMetadata(
+                    isbn = isbn,
+                    title = pageTitle,
+                    author = author,
+                    description = desc,
+                    coverUrl = cover,
+                    pageCount = pagesFromPage,
+                    publishedYear = yearFromPage
+                )
+            return base.copy(
+                description = base.description.ifBlank { desc },
+                coverUrl = base.coverUrl ?: cover,
+                pageCount = base.pageCount ?: pagesFromPage,
+                publishedYear = base.publishedYear ?: yearFromPage
+            ).enrichMetadata()
+        }
+        return null
+    }
+
+    private suspend fun fetchHtml(url: String): String? {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) GideonsBuecherwelt/1.8")
+            .header("Accept", "text/html,application/xhtml+xml")
+            .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
+            .get()
+            .build()
+        return okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body?.string()?.take(1_500_000)
+        }
+    }
+
+    private fun titleTag(html: String): String? =
+        Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.get(1)
+
+    private fun metaTags(html: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
+            val tag = m.value
+            val key = metaAttr(tag, "property") ?: metaAttr(tag, "name") ?: return@forEach
+            val content = metaAttr(tag, "content") ?: return@forEach
+            map[key.lowercase()] = content
+        }
+        return map
+    }
+
+    private fun metaAttr(tag: String, name: String): String? =
+        Regex("$name\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)
+            ?: Regex("$name\\s*=\\s*'([^']*)'", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)
 
     private fun decodeHtmlEntities(raw: String): String = raw
         .replace("&amp;", "&")
@@ -1113,6 +1232,9 @@ class BookMetadataFetcher(
             if (cleaned.all { it.isDigit() } && cleaned.length in 5..12) {
                 result += IdentifierKind.GOODREADS to cleaned
             }
+            // Goodreads-URL (z. B. goodreads.com/book/show/12345) -> ID extrahieren
+            Regex("goodreads\\.com/(?:book/show|book)/(\\d+)", RegexOption.IGNORE_CASE)
+                .find(raw)?.groupValues?.get(1)?.let { result += IdentifierKind.GOODREADS to it }
             return result
         }
 
