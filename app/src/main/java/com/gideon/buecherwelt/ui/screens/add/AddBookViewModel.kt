@@ -196,7 +196,7 @@ class AddBookViewModel(
                         it.copy(
                             loading = false,
                             error = if (isAsin) {
-                                "Zu dieser ASIN wurden keine Katalogdaten gefunden (Open Library, Google Books, Audnex & Goodreads geprüft). Tipp: Nutze die Titel-Suche oder fülle Titel + Autor:in mit KI aus."
+                                "Zu dieser ASIN wurden keine Katalogdaten gefunden (Open Library id_amazon, Amazon-Produktseite, Audnex & Google Books geprüft). Tipp: Nutze die Titel-Suche oder fülle Titel + Autor:in mit KI aus."
                             } else {
                                 "Zu dieser ISBN wurden keine Daten gefunden (Google Books, Open Library, DNB, Apple Books & Goodreads geprüft). Tipp: Prüfe die Ziffern, nutze die Titel-Suche oder lege das Buch unten manuell an."
                             }
@@ -366,37 +366,38 @@ class AddBookViewModel(
             return false
         }
 
-        val resolvedTitle = title.ifBlank { completion.title }
-        val resolvedAuthor = author.ifBlank { completion.author }
         val resolvedIsbn = BookMetadataFetcher.normalizeIsbn(identifier)
             ?: BookMetadataFetcher.normalizeIsbn(completion.isbn)
             ?: _state.value.formInit?.isbn
 
-        // Online-Nachladen für Cover & exakte Verlagsdaten falls noch fehlend
+        // Online-Katalog IMMER abfragen (verlässliche Fakten + Cover); ASIN/Links laufen über fetchByIdentifier
         var onlineMeta: BookMetadata? = null
-        if (coverPath == null || coverUrl == null || resolvedIsbn != null) {
-            val lookup = if (resolvedIsbn != null) {
-                metadataFetcher.fetchByIsbn(resolvedIsbn)
-            } else {
-                metadataFetcher.findByTitleAuthor(resolvedTitle, resolvedAuthor)
-            }
-            if (lookup is FetchResult.Success) {
-                onlineMeta = lookup.metadata
-            }
+        val lookup = when {
+            resolvedIsbn != null -> metadataFetcher.fetchByIdentifier(resolvedIsbn)
+            identifier.isNotBlank() -> metadataFetcher.fetchByIdentifier(identifier.trim())
+            else -> metadataFetcher.findByTitleAuthor(
+                title.ifBlank { completion.title },
+                author.ifBlank { completion.author }
+            )
         }
+        if (lookup is FetchResult.Success) {
+            onlineMeta = lookup.metadata
+        }
+
+        // Katalogdaten haben Vorrang vor KI-Schätzungen – die KI füllt nur Lücken
+        val finalTitle = title.ifBlank { onlineMeta?.title.orEmpty() }.ifBlank { completion.title }
+        val finalAuthor = author.ifBlank { onlineMeta?.author.orEmpty() }.ifBlank { completion.author }
+        val finalDesc = description.ifBlank { onlineMeta?.description.orEmpty() }.ifBlank { completion.description }
 
         val finalCoverUrl = coverUrl ?: onlineMeta?.coverUrl
         val finalCoverPath = coverPath ?: coverCache.downloadWithFallback(
             primaryUrl = finalCoverUrl,
             isbn = resolvedIsbn ?: onlineMeta?.isbn,
-            key = CoverCache.keyFor(resolvedIsbn ?: onlineMeta?.isbn, resolvedTitle, resolvedAuthor),
+            key = CoverCache.keyFor(resolvedIsbn ?: onlineMeta?.isbn, finalTitle, finalAuthor),
             forceRefresh = false
         )
 
-        val finalTitle = resolvedTitle
         val finalSubtitle = subtitle.ifBlank { onlineMeta?.subtitle.orEmpty() }.ifBlank { completion.subtitle }
-        val finalAuthor = resolvedAuthor.ifBlank { onlineMeta?.author.orEmpty() }
-        val finalDesc = description.ifBlank { completion.description }.ifBlank { onlineMeta?.description.orEmpty() }
 
         val detectedSU = com.gideon.buecherwelt.domain.analysis.SeriesUniverseDetector.detect(
             title = finalTitle,
@@ -421,7 +422,7 @@ class AddBookViewModel(
                 searchResultsEmpty = false,
                 statusInfo = "Buchdaten & Cover durch KI und Katalogsuche vervollständigt.",
                 formInit = FormInit(
-                    isbn = resolvedIsbn ?: onlineMeta?.isbn ?: identifier.trim().takeIf { id -> id.isNotBlank() },
+                    isbn = resolvedIsbn ?: onlineMeta?.isbn,
                     title = finalTitle,
                     subtitle = finalSubtitle,
                     author = finalAuthor,
@@ -430,8 +431,8 @@ class AddBookViewModel(
                     pageCount = pageCount ?: onlineMeta?.pageCount ?: completion.pageCount,
                     language = language.ifBlank { onlineMeta?.language.orEmpty() }.ifBlank { completion.language },
                     description = finalDesc,
-                    genre = genre.ifBlank { completion.genre }.ifBlank { onlineMeta?.categories?.firstOrNull().orEmpty() },
-                    subgenre = subgenre.ifBlank { completion.subgenre }.ifBlank { onlineMeta?.categories?.getOrNull(1).orEmpty() },
+                    genre = genre.ifBlank { onlineMeta?.categories?.firstOrNull().orEmpty() }.ifBlank { completion.genre },
+                    subgenre = subgenre.ifBlank { onlineMeta?.categories?.getOrNull(1).orEmpty() }.ifBlank { completion.subgenre },
                     spice = if (spice > 0) spice else (completion.spice ?: 0),
                     rating = _state.value.formInit?.rating,
                     status = _state.value.formInit?.status ?: ReadingStatus.PLANNED,

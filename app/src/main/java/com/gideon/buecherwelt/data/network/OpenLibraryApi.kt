@@ -46,6 +46,7 @@ data class OlDoc(
     @SerialName("first_publish_year") val firstPublishYear: Int? = null,
     val publisher: List<String>? = null,
     val isbn: List<String>? = null,
+    @SerialName("id_amazon") val idAmazon: List<String>? = null,
     @SerialName("cover_i") val coverId: Int? = null,
     val subjects: List<String>? = null,
     val series: List<String>? = null,

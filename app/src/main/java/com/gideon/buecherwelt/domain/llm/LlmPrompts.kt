@@ -83,10 +83,13 @@ object LlmPrompts {
             }
             Regeln:
             - Wenn du die Kennung (z. B. eine unbekannte ASIN) oder das Buch NICHT sicher kennst, setze "found": false und erfinde KEINE Fakten!
-            - "description": spoilerfreier, aussagekräftiger deutscher Klappentext (3-5 Sätze), falls noch keiner vorhanden ist.
+            - Erfinde NIEMALS eine ISBN oder ASIN. "isbn" nur, wenn du die echte ISBN des eindeutig identifizierten Buches kennst (10/13 Stellen, gültige Prüfziffer) – sonst leer. Eine ASIN/Kennung aus der Eingabe ist NIEMALS der Wert für "isbn".
+            - Fülle Fakten (publisher, publishedYear, pageCount, language, subtitle) nur aus, wenn du dir zu 100 % sicher bist. Im Zweifel leer lassen bzw. null – falsche Daten sind schlimmer als fehlende. "publishedYear" realistisch (1400–2100), "pageCount" realistisch (10–10000).
+            - "title" / "author": nur setzen, wenn du das Buch eindeutig identifiziert hast.
+            - "description": spoilerfreier, aussagekräftiger deutscher Klappentext (3-5 Sätze), NUR wenn "found": true und KEIN Klappentext übergeben wurde; bei Unsicherheit leer lassen.
             - "seriesName" / "seriesIndex": Name der Buchreihe und Bandnummer (ganze Zahl), falls Teil einer Reihe.
             - "universeName": Name des übergeordneten Buch-Universums (z. B. "Maasverse", "Grishaverse", "Empyrean-Universum", "Schattenjäger-Universum"), sonst leer.
-            - "spice": ganze Zahl 0-5.
+            - "spice": ganze Zahl 0-5, nur bei eindeutiger Einschätzung.
             - "tropes": maximal 8 passende Namen exakt wie im Katalog.
         """.trimIndent()
         val catalogText = catalog.joinToString(", ") { it.name }

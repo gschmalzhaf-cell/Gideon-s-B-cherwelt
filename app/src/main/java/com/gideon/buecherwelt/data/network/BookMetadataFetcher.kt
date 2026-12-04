@@ -404,43 +404,46 @@ class BookMetadataFetcher(
         callApi { openLibraryApi.search(query, 5) }?.docs?.firstOrNull()
 
     private suspend fun fetchAsinMetadata(asin: String): BookMetadata? {
-        // 1. Open Library: id_amazon field
+        // 1. Open Library: präzises id_amazon-Feld (immer zuerst – eindeutig)
         val fromOlAmazon = olSearchFirst("id_amazon:$asin")?.toMetadata()
         if (fromOlAmazon != null && fromOlAmazon.title.isNotBlank()) {
             return fromOlAmazon.enrichMetadata()
         }
 
-        // 2. Open Library: general search with ASIN
-        val fromOlGeneral = olSearchFirst(asin)?.toMetadata()
-        if (fromOlGeneral != null && fromOlGeneral.title.isNotBlank()) {
-            return fromOlGeneral.enrichMetadata()
+        // 2. Amazon-Produktseite /dp/ASIN (nur HTTP 200 ohne CAPTCHA/Bot-Check)
+        val fromAmazon = fetchAmazonPublicMeta(asin)
+        if (fromAmazon != null && fromAmazon.title.isNotBlank()) {
+            return fromAmazon.enrichMetadata()
         }
 
-        // 3. Google Books: general search with ASIN
-        val fromGb = callApi { googleBooksApi.search(asin, 5) }
+        // 3. Audnex public API (Hörbuch-/Audible-ASINs)
+        val fromAudnex = fetchAudnex(asin)
+        if (fromAudnex != null && fromAudnex.title.isNotBlank()) {
+            return fromAudnex.enrichMetadata()
+        }
+
+        // 4. Google Books: nur Treffer, die die ASIN auch wirklich referenzieren
+        //    (Volltextsuche nach "B0…" liefert sonst beliebige Fehltreffer)
+        val fromGb = callApi { googleBooksApi.search(asin, 10) }
             ?.items.orEmpty()
+            .filter { item ->
+                val v = item.volumeInfo ?: return@filter false
+                v.industryIdentifiers.orEmpty().any { it.identifier.equals(asin, ignoreCase = true) } ||
+                    (v.description ?: "").contains(asin, ignoreCase = true)
+            }
             .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
             .firstOrNull { it.title.isNotBlank() }
         if (fromGb != null) {
             return fromGb.enrichMetadata()
         }
 
-        // 4. Audnex public API (covers Audible / Amazon ASINs)
-        val fromAudnex = fetchAudnex(asin)
-        if (fromAudnex != null && fromAudnex.title.isNotBlank()) {
-            return fromAudnex.enrichMetadata()
-        }
-
-        // 5. Goodreads public autocomplete search with ASIN
-        val fromGr = fetchGoodreadsBooks(asin).firstOrNull()
-        if (fromGr != null && fromGr.title.isNotBlank()) {
-            return fromGr.enrichMetadata()
-        }
-
-        // 6. Safe Amazon product page metadata (only if HTTP 200 and no CAPTCHA/bot gate)
-        val fromAmazon = fetchAmazonPublicMeta(asin)
-        if (fromAmazon != null && fromAmazon.title.isNotBlank()) {
-            return fromAmazon.enrichMetadata()
+        // 5. Open Library Volltext: nur Treffer mit id_amazon == ASIN
+        val fromOlGeneral = callApi { openLibraryApi.search(asin, 10) }
+            ?.docs.orEmpty()
+            .firstOrNull { doc -> doc.idAmazon.orEmpty().any { it.equals(asin, ignoreCase = true) } }
+            ?.toMetadata()
+        if (fromOlGeneral != null && fromOlGeneral.title.isNotBlank()) {
+            return fromOlGeneral.enrichMetadata()
         }
 
         return null
@@ -1092,20 +1095,33 @@ class BookMetadataFetcher(
     companion object {
         enum class IdentifierKind { ISBN, ASIN, GOODREADS }
 
-        private val amazonUrlRegex = Regex("(?:dp|gp/product|ASIN)/([A-Z0-9]{10})", RegexOption.IGNORE_CASE)
+        private val amazonUrlRegex = Regex("(?:dp|gp/product|gp/aw/d|ASIN)/([A-Z0-9]{10})", RegexOption.IGNORE_CASE)
+        private val asinRegex = Regex("B0[A-Z0-9]{8}")
 
         fun classifyIdentifier(raw: String): List<Pair<IdentifierKind, String>> {
             val extracted = amazonUrlRegex.find(raw)?.groupValues?.getOrNull(1) ?: raw
             val cleaned = extracted.trim().uppercase().filter { it.isLetterOrDigit() }
             val result = mutableListOf<Pair<IdentifierKind, String>>()
-            normalizeIsbn(extracted)?.let { result += IdentifierKind.ISBN to it }
-            if (cleaned.length == 10 && cleaned[0] in listOf('B', 'A') && cleaned.any { it.isLetter() }) {
+            // ISBN nur mit gültiger Prüfziffer übernehmen (sonst Fehltreffer bei reinen Zahlen-IDs)
+            normalizeIsbn(extracted)?.let { isbn ->
+                if (isbn.length != 10 || isbn10ChecksumOk(isbn)) result += IdentifierKind.ISBN to isbn
+            }
+            // Echte ASINs beginnen mit "B0" – keine beliebigen Wörter als ASIN behandeln
+            if (cleaned.matches(asinRegex)) {
                 result += IdentifierKind.ASIN to cleaned
             }
             if (cleaned.all { it.isDigit() } && cleaned.length in 5..12) {
                 result += IdentifierKind.GOODREADS to cleaned
             }
             return result
+        }
+
+        private fun isbn10ChecksumOk(isbn10: String): Boolean {
+            if (isbn10.length != 10) return false
+            val sum = isbn10.uppercase().mapIndexed { i, c ->
+                (if (c == 'X') 10 else c.digitToIntOrNull() ?: return false) * (10 - i)
+            }.sum()
+            return sum % 11 == 0
         }
 
         fun isbnVariants(isbn: String): List<String> {

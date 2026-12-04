@@ -1,3 +1,16 @@
+## Gideon's Bücherwelt v1.8.1 – ASIN-Suche & KI-Buchdaten korrigiert (Bugfix-Release)
+
+### 🔢 ASIN-Suche liefert endlich das richtige Buch
+- **Reihenfolge & Verifikation korrigiert**: Vorher lieferte die *Volltextsuche* (Open Library/Google Books nach „B0…“) zuerst beliebige Fehltreffer. Jetzt zuerst die präzisen Quellen: **Open Library `id_amazon:`-Feld → Amazon-Produktseite `/dp/ASIN` (weiterhin strikt CAPTCHA-frei) → Audnex** (Hörbücher); Google Books/Open Library Volltext nur noch, wenn der Treffer die **ASIN tatsächlich referenziert** (`id_amazon` / `industryIdentifiers`). Goodreads-Autovervollständigung flog aus dem ASIN-Pfad (reiner Rauschforscher).
+- **Klassifikation verschärft**: ASIN nur noch bei echtem Muster `B0…` (10 Stellen) – beliebige Wörter (z. B. „BIBLIOTHEK“) werden nicht mehr als ASIN fehlinterpretiert. ISBN-10-Kandidaten nur mit **gültiger Prüfziffer**. Amazon-Links mit `/gp/aw/d/…` werden jetzt erkannt.
+
+### 🤖 KI-Vervollständigung: weniger falsch, weniger lückenhaft
+- **Prompt verschärft**: KI darf keine ISBN/ASIN erfinden, Fakten (Verlag, Jahr, Seiten, Sprache) nur bei 100 % Sicherheit, „found: false“ bei Unsicherheit – falsche Daten sind schlimmer als fehlende.
+- **Katalog hat Vorrang**: Beim Merge gewinnt der Online-Katalog (Titel, Autor:in, Klappentext, Genre, Verlag, Jahr, Seiten, Sprache, Cover) vor KI-Schätzungen; die KI füllt nur noch Lücken (Tropes, Spice, Reihe/Universum, Klappentext wenn Katalog keinen hat). Katalog-Lookup läuft jetzt **immer** (auch bei ASIN-Eingabe über `fetchByIdentifier`).
+- **ISBN-Feld bleibt sauber**: Eine ASIN/Goodreads-ID landet nicht mehr als „ISBN“ im Buch.
+
+---
+
 ## Gideon's Bücherwelt v1.8.0 – Lesefortschritt, neue Statistiken & Performance
 
 ### 📖 Lesefortschritt pro Buch (Room v4 → v5)
