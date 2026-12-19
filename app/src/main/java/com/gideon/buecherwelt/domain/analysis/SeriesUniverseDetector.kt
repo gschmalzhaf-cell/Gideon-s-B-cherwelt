@@ -153,6 +153,15 @@ object SeriesUniverseDetector {
         KnownBookEntry(listOf("reckless"), "roberts", "Powerless-Trilogie", 2, "Ilya-Universum"),
         KnownBookEntry(listOf("fearless"), "roberts", "Powerless-Trilogie", 3, "Ilya-Universum"),
 
+        // Crowns of Nyaxia (Carissa Broadbent)
+        KnownBookEntry(listOf("the serpent and the wings of night"), "broadbent", "Crowns of Nyaxia", 1, "Nyaxia-Universum"),
+        KnownBookEntry(listOf("the ashes and the star-cursed king", "ashes and the star-cursed king"), "broadbent", "Crowns of Nyaxia", 2, "Nyaxia-Universum"),
+        KnownBookEntry(listOf("the songbird & the heart of stone", "songbird and the heart of stone"), "broadbent", "Crowns of Nyaxia", 3, "Nyaxia-Universum"),
+
+        // Letters of Enchantment (Rebecca Ross)
+        KnownBookEntry(listOf("divine rivals"), "ross", "Letters of Enchantment", 1, "Letters-of-Enchantment-Welt"),
+        KnownBookEntry(listOf("ruthless vows"), "ross", "Letters of Enchantment", 2, "Letters-of-Enchantment-Welt"),
+
         // Blood and Ash (Jennifer L. Armentrout)
         KnownBookEntry(listOf("liebe kennt keine grenzen", "from blood and ash"), "armentrout", "Blood and Ash", 1, "Blood-and-Ash-Universum"),
         KnownBookEntry(listOf("rache und liebe", "a kingdom of flesh and fire"), "armentrout", "Blood and Ash", 2, "Blood-and-Ash-Universum"),
@@ -164,6 +173,24 @@ object SeriesUniverseDetector {
         KnownBookEntry(listOf("wildfire"), "grace", "Maple Hills", 2, "Maple-Hills-Universum"),
         KnownBookEntry(listOf("daydream"), "grace", "Maple Hills", 3, "Maple-Hills-Universum"),
 
+        // Chestnut Springs (Elsie Silver)
+        KnownBookEntry(listOf("flawless"), "silver", "Chestnut Springs", 1, "Chestnut-Springs-Welt"),
+        KnownBookEntry(listOf("heartless"), "silver", "Chestnut Springs", 2, "Chestnut-Springs-Welt"),
+        KnownBookEntry(listOf("powerless"), "silver", "Chestnut Springs", 3, "Chestnut-Springs-Welt"),
+        KnownBookEntry(listOf("reckless"), "silver", "Chestnut Springs", 4, "Chestnut-Springs-Welt"),
+        KnownBookEntry(listOf("hopeless"), "silver", "Chestnut Springs", 5, "Chestnut-Springs-Welt"),
+
+        // The Inheritance Games (Jennifer Lynn Barnes)
+        KnownBookEntry(listOf("the inheritance games"), "barnes", "The Inheritance Games", 1, "Hawthorne-Universum"),
+        KnownBookEntry(listOf("the hawthorne legacy", "das spiel geht weiter"), "barnes", "The Inheritance Games", 2, "Hawthorne-Universum"),
+        KnownBookEntry(listOf("the final gambit", "der letzte zug"), "barnes", "The Inheritance Games", 3, "Hawthorne-Universum"),
+        KnownBookEntry(listOf("the brothers hawthorne"), "barnes", "The Inheritance Games", 4, "Hawthorne-Universum"),
+
+        // The Housemaid (Freida McFadden)
+        KnownBookEntry(listOf("wenn sie wüsste", "the housemaid"), "mcfadden", "Housemaid-Reihe", 1, "Housemaid-Welt"),
+        KnownBookEntry(listOf("sie kann dich hören", "the housemaid's secret"), "mcfadden", "Housemaid-Reihe", 2, "Housemaid-Welt"),
+        KnownBookEntry(listOf("sie wird dich finden", "the housemaid is watching"), "mcfadden", "Housemaid-Reihe", 3, "Housemaid-Welt"),
+
         // Kerstin Gier (Edelstein & Silber)
         KnownBookEntry(listOf("rubinrot"), "gier", "Edelstein-Trilogie", 1, "Zeitreise-Universum"),
         KnownBookEntry(listOf("saphirblau"), "gier", "Edelstein-Trilogie", 2, "Zeitreise-Universum"),
@@ -171,6 +198,27 @@ object SeriesUniverseDetector {
         KnownBookEntry(listOf("das erste buch der träume"), "gier", "Silber-Trilogie", 1, "Silber-Traumwelt"),
         KnownBookEntry(listOf("das zweite buch der träume"), "gier", "Silber-Trilogie", 2, "Silber-Traumwelt"),
         KnownBookEntry(listOf("das dritte buch der träume"), "gier", "Silber-Trilogie", 3, "Silber-Traumwelt"),
+
+        // Cornelia Funke (Tintenwelt)
+        KnownBookEntry(listOf("tintenherz", "inkheart"), "funke", "Tintenwelt", 1, "Tintenwelt-Universum"),
+        KnownBookEntry(listOf("tintenblut", "inkspell"), "funke", "Tintenwelt", 2, "Tintenwelt-Universum"),
+        KnownBookEntry(listOf("tintentod", "inkdeath"), "funke", "Tintenwelt", 3, "Tintenwelt-Universum"),
+        KnownBookEntry(listOf("die farbe der rache"), "funke", "Tintenwelt", 4, "Tintenwelt-Universum"),
+
+        // Christopher Paolini (Eragon)
+        KnownBookEntry(listOf("das vermächtnis der drachenreiter", "eragon"), "paolini", "Eragon", 1, "Alagaësia"),
+        KnownBookEntry(listOf("der auftrag des ältesten", "eldest"), "paolini", "Eragon", 2, "Alagaësia"),
+        KnownBookEntry(listOf("die weisheit des feuers", "brisingr"), "paolini", "Eragon", 3, "Alagaësia"),
+        KnownBookEntry(listOf("das erbe der macht", "inheritance"), "paolini", "Eragon", 4, "Alagaësia"),
+        KnownBookEntry(listOf("murtagh"), "paolini", "Eragon-Welt", 5, "Alagaësia"),
+
+        // Red Rising (Pierce Brown)
+        KnownBookEntry(listOf("red rising"), "brown", "Red Rising", 1, "Red-Rising-Universum"),
+        KnownBookEntry(listOf("im haus der feinde", "golden son"), "brown", "Red Rising", 2, "Red-Rising-Universum"),
+        KnownBookEntry(listOf("tag der entscheidung", "morning star"), "brown", "Red Rising", 3, "Red-Rising-Universum"),
+        KnownBookEntry(listOf("asche zu asche", "iron gold"), "brown", "Red Rising", 4, "Red-Rising-Universum"),
+        KnownBookEntry(listOf("das dunkle zeitalter", "dark age"), "brown", "Red Rising", 5, "Red-Rising-Universum"),
+        KnownBookEntry(listOf("zeitalter des lichts", "light bringer"), "brown", "Red Rising", 6, "Red-Rising-Universum"),
 
         // Wizarding World / Harry Potter (J.K. Rowling)
         KnownBookEntry(listOf("stein der weisen", "philosopher's stone", "sorcerer's stone"), "rowling", "Harry Potter", 1, "Wizarding World"),
@@ -193,13 +241,17 @@ object SeriesUniverseDetector {
         KnownBookEntry(listOf("gefährliche liebe", "catching fire"), "collins", "Die Tribute von Panem", 2, "Panem-Universum"),
         KnownBookEntry(listOf("flammender zorn", "mockingjay"), "collins", "Die Tribute von Panem", 3, "Panem-Universum"),
         KnownBookEntry(listOf("lied von vogel und schlange", "ballad of songbirds and snakes"), "collins", "Die Tribute von Panem (Prequel)", null, "Panem-Universum"),
+        KnownBookEntry(listOf("tag der ernte", "sunrise on the reaping"), "collins", "Die Tribute von Panem (Prequel)", null, "Panem-Universum"),
 
         // Cosmere (Brandon Sanderson)
         KnownBookEntry(listOf("der weg der könige", "the way of kings"), "sanderson", "Sturmlicht-Chroniken", 1, "Cosmere"),
         KnownBookEntry(listOf("die worte des lichts", "words of radiance"), "sanderson", "Sturmlicht-Chroniken", 2, "Cosmere"),
         KnownBookEntry(listOf("die klinge des lichts", "oathbringer"), "sanderson", "Sturmlicht-Chroniken", 3, "Cosmere"),
         KnownBookEntry(listOf("der rhythmus des krieges", "rhythm of war"), "sanderson", "Sturmlicht-Chroniken", 4, "Cosmere"),
+        KnownBookEntry(listOf("wind und wahrheit", "wind and truth"), "sanderson", "Sturmlicht-Chroniken", 5, "Cosmere"),
         KnownBookEntry(listOf("kinder des nebels", "the final empire", "mistborn"), "sanderson", "Mistborn / Kinder des Nebels", 1, "Cosmere"),
+        KnownBookEntry(listOf("krieger des feuers", "the well of ascension"), "sanderson", "Mistborn / Kinder des Nebels", 2, "Cosmere"),
+        KnownBookEntry(listOf("herrscher des lichts", "the hero of ages"), "sanderson", "Mistborn / Kinder des Nebels", 3, "Cosmere"),
 
         // Percy-Jackson-Universum (Rick Riordan)
         KnownBookEntry(listOf("diebe im olymp", "lightning thief"), "riordan", "Percy Jackson", 1, "Percy-Jackson-Universum"),
@@ -211,7 +263,24 @@ object SeriesUniverseDetector {
         // Dune-Universum (Frank Herbert)
         KnownBookEntry(listOf("der wüstenplanet", "dune"), "herbert", "Dune – Der Wüstenplanet", 1, "Dune-Universum"),
         KnownBookEntry(listOf("der herr des wüstenplaneten", "dune messiah"), "herbert", "Dune – Der Wüstenplanet", 2, "Dune-Universum"),
-        KnownBookEntry(listOf("die kinder des wüstenplaneten", "children of dune"), "herbert", "Dune – Der Wüstenplanet", 3, "Dune-Universum")
+        KnownBookEntry(listOf("die kinder des wüstenplaneten", "children of dune"), "herbert", "Dune – Der Wüstenplanet", 3, "Dune-Universum"),
+
+        // Hexer-Saga (Andrzej Sapkowski)
+        KnownBookEntry(listOf("das erbe der elfen", "blood of elves"), "sapkowski", "Hexer-Saga", 1, "Hexer-Universum"),
+        KnownBookEntry(listOf("die zeit der verachtung", "time of contempt"), "sapkowski", "Hexer-Saga", 2, "Hexer-Universum"),
+        KnownBookEntry(listOf("feuertaufe", "baptism of fire"), "sapkowski", "Hexer-Saga", 3, "Hexer-Universum"),
+        KnownBookEntry(listOf("der schwalbenturm", "the tower of the swallow"), "sapkowski", "Hexer-Saga", 4, "Hexer-Universum"),
+        KnownBookEntry(listOf("die dame vom see", "the lady of the lake"), "sapkowski", "Hexer-Saga", 5, "Hexer-Universum"),
+
+        // Zamonien (Walter Moers)
+        KnownBookEntry(listOf("13½ leben des käpt'n blaubär", "käpt'n blaubär"), "moers", "Zamonien-Romane", 1, "Zamonien"),
+        KnownBookEntry(listOf("rumo"), "moers", "Zamonien-Romane", 3, "Zamonien"),
+        KnownBookEntry(listOf("die stadt der träumenden bücher"), "moers", "Zamonien-Romane", 4, "Zamonien"),
+        KnownBookEntry(listOf("das labyrinth der träumenden bücher"), "moers", "Zamonien-Romane", 6, "Zamonien"),
+
+        // Sebastian Fitzek (Augensammler)
+        KnownBookEntry(listOf("der augensammler"), "fitzek", "Augensammler-Reihe", 1, "Fitzek-Thriller-Welt"),
+        KnownBookEntry(listOf("der augenjäger"), "fitzek", "Augensammler-Reihe", 2, "Fitzek-Thriller-Welt")
     )
 
     private val seriesToUniverseRules: List<KnownSeriesRule> = listOf(
@@ -242,6 +311,13 @@ object SeriesUniverseDetector {
         KnownSeriesRule(listOf("once upon a broken heart"), "garber", "Once Upon a Broken Heart", "Caraval-Universum"),
         KnownSeriesRule(listOf("blood and ash"), "armentrout", "Blood and Ash", "Blood-and-Ash-Universum"),
         KnownSeriesRule(listOf("flesh and fire"), "armentrout", "Flesh and Fire", "Blood-and-Ash-Universum"),
+        KnownSeriesRule(listOf("crowns of nyaxia"), "broadbent", "Crowns of Nyaxia", "Nyaxia-Universum"),
+        KnownSeriesRule(listOf("chestnut springs"), "silver", "Chestnut Springs", "Chestnut-Springs-Welt"),
+        KnownSeriesRule(listOf("inheritance games"), "barnes", "The Inheritance Games", "Hawthorne-Universum"),
+        KnownSeriesRule(listOf("tintenwelt", "tintenherz"), "funke", "Tintenwelt", "Tintenwelt-Universum"),
+        KnownSeriesRule(listOf("eragon", "alagaësia"), "paolini", "Eragon", "Alagaësia"),
+        KnownSeriesRule(listOf("red rising"), "brown", "Red Rising", "Red-Rising-Universum"),
+        KnownSeriesRule(listOf("zamonien"), "moers", "Zamonien-Romane", "Zamonien"),
         KnownSeriesRule(listOf("harry potter"), "rowling", "Harry Potter", "Wizarding World"),
         KnownSeriesRule(listOf("herr der ringe", "lord of the rings"), "tolkien", "Der Herr der Ringe", "Mittelerde"),
         KnownSeriesRule(listOf("sturmlicht", "stormlight", "mistborn", "kinder des nebels"), "sanderson", "Sturmlicht-Chroniken", "Cosmere"),
@@ -287,14 +363,14 @@ object SeriesUniverseDetector {
             }
         }
 
-        // 2. Check OpenLibrary / API Series metadata strings (e.g., "Kingmakers (1)", "The Empyrean #2")
-        if (detectedSeries.isBlank() && apiSeries.isNotEmpty()) {
+        // 2. Check DNB / Wikidata / OpenLibrary / Audnex API Series metadata strings
+        if ((detectedSeries.isBlank() || detectedIndex == null) && apiSeries.isNotEmpty()) {
             for (raw in apiSeries) {
                 val parsed = parseSeriesString(raw)
                 if (parsed != null && parsed.first.isNotBlank()) {
-                    detectedSeries = parsed.first
-                    if (detectedIndex == null) detectedIndex = parsed.second
-                    break
+                    if (detectedSeries.isBlank()) detectedSeries = parsed.first
+                    if (detectedIndex == null && parsed.second != null) detectedIndex = parsed.second
+                    if (detectedSeries.isNotBlank() && detectedIndex != null) break
                 }
             }
         }
@@ -361,17 +437,34 @@ object SeriesUniverseDetector {
         )
     }
 
-    private fun parseSeriesString(raw: String): Pair<String, Int?>? {
+    /**
+     * Parst strukturierte Serienstrings aus DNB ("Flammengeküsst ; Band 2"), Wikidata ("The Empyrean #3"),
+     * Open Library ("Kingmakers (1)") oder Audnex.
+     */
+    fun parseSeriesString(raw: String): Pair<String, Int?>? {
         val trimmed = raw.trim()
         if (trimmed.length < 3) return null
+
+        // DNB-MARC Format: "Serienname ; Band 2" oder "Serienname ; 2" oder "Serienname ; II"
+        if (";" in trimmed) {
+            val left = trimmed.substringBefore(";").trim()
+            val right = trimmed.substringAfter(";").trim()
+            val idx = extractVolumeNumber(right)
+                ?: Regex("^(\\d{1,3})\\b").find(right)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..99 }
+                ?: parseRomanNumeral(right)
+            if (isValidSeriesCandidate(left)) return left to idx
+        }
+
         val regex = Regex(
-            "^(.+?)(?:[,\\s–—:-]+(?:Band|Bd\\.?|Teil|Vol\\.?|Volume|Book|Buch|Jahr|Nr\\.?|#)?\\s*(\\d{1,3})|\\s*\\((?:Band|Bd\\.?|Teil|Vol\\.?|Book|#)?\\s*(\\d{1,3})\\))?$",
+            "^(.+?)(?:[,\\s–—:-]+(?:Band|Bd\\.?|Teil|Vol\\.?|Volume|Book|Buch|Jahr|Nr\\.?|#)?\\s*(\\d{1,3}|XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)|\\s*[(\\[](?:Band|Bd\\.?|Teil|Vol\\.?|Book|#)?\\s*(\\d{1,3})[)\\]])?$",
             RegexOption.IGNORE_CASE
         )
-        val m = regex.find(trimmed) ?: return trimmed to null
-        val name = m.groupValues[1].trim().trimEnd(',', '-', '–', ':')
-        val idx = m.groupValues[2].toIntOrNull() ?: m.groupValues[3].toIntOrNull()
-        return if (name.length >= 3) name to idx else null
+        val m = regex.find(trimmed) ?: return (trimmed.takeIf(::isValidSeriesCandidate)?.let { it to null })
+        val name = m.groupValues[1].trim().trimEnd(',', '-', '–', ':', ';')
+        val idx = m.groupValues[2].toIntOrNull()
+            ?: parseRomanNumeral(m.groupValues[2])
+            ?: m.groupValues[3].toIntOrNull()
+        return if (isValidSeriesCandidate(name)) name to idx?.takeIf { it in 1..99 } else null
     }
 
     fun extractFromTitleOrSubtitle(
@@ -389,37 +482,37 @@ object SeriesUniverseDetector {
             }
         }
 
-        // Pattern 1: "Titel (Serienname, Band 2)" or "Titel (Serienname #2)" or "Titel (Serienname 2)"
+        // Pattern 1: "Titel (Serienname, Band 2)" / "Titel (Serienname #2)" / "Titel [Serienname 2]" / "Titel (Serienname, Band III)"
         val parenRegex = Regex(
-            "\\(([^()]+?)[,\\s–—:-]+(?:Band|Bd\\.?|Teil|Vol\\.?|Book|Buch|Jahr|Nr\\.?|#)?\\s*(\\d{1,3})\\)",
+            "[(\\[]([^()\\[\\]]+?)[,\\s–—:-]+(?:Band|Bd\\.?|Teil|Vol\\.?|Volume|Book|Buch|Jahr|Nr\\.?|#)?\\s*(\\d{1,3}|XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\\s*(?:von\\s+\\d+)?[)\\]]",
             RegexOption.IGNORE_CASE
         )
         parenRegex.find(t)?.let { m ->
             val series = m.groupValues[1].trim()
-            val index = m.groupValues[2].toIntOrNull()
-            if (isValidSeriesCandidate(series)) return series to index
+            val index = m.groupValues[2].toIntOrNull() ?: parseRomanNumeral(m.groupValues[2])
+            if (isValidSeriesCandidate(series)) return series to index?.takeIf { it in 1..99 }
         }
 
         // Pattern 2: "Band 1 der XYZ-Reihe" / "Teil 2 der XYZ-Trilogie" / "Band 3 der XYZ-Saga"
         val derReiheRegex = Regex(
-            "(?:Band|Bd\\.?|Teil|Buch)\\s*(\\d{1,3})\\s+der\\s+(?:großen\\s+|neuen\\s+|beliebten\\s+|epischen\\s+)?[„\"»]?([A-ZÄÖÜa-zäöüß0-9\\s-]{3,45}?)[“\"«]?(?:-(?:Reihe|Serie|Trilogie|Dilogie|Saga|Chroniken))?\\b",
+            "(?:Band|Bd\\.?|Teil|Buch)\\s*(\\d{1,3}|XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\\s+(?:der|zur)\\s+(?:großen\\s+|neuen\\s+|beliebten\\s+|epischen\\s+|erfolgreichen\\s+)?[„\"»]?([A-ZÄÖÜa-zäöüß0-9\\s-]{3,45}?)[“\"«]?(?:-(?:Reihe|Serie|Trilogie|Dilogie|Saga|Chroniken))?\\b",
             RegexOption.IGNORE_CASE
         )
         derReiheRegex.find(t)?.let { m ->
-            val index = m.groupValues[1].toIntOrNull()
+            val index = m.groupValues[1].toIntOrNull() ?: parseRomanNumeral(m.groupValues[1])
             val series = m.groupValues[2].trim()
-            if (isValidSeriesCandidate(series)) return series to index
+            if (isValidSeriesCandidate(series)) return series to index?.takeIf { it in 1..99 }
         }
 
-        // Pattern 3: "Serienname – Band 1" / "Serienname: Jahr 1" / "Serienname - Teil 2" / "Serienname #3"
+        // Pattern 3: "Serienname – Band 1" / "Serienname: Jahr 1" / "Serienname - Teil 2" / "Serienname #3" / "Serienname Band IV"
         val dashRegex = Regex(
-            "^([^:–—()-]{3,50}?)(?:[\\s]*[–—:-][\\s]*|\\s+)(?:Band|Bd\\.?|Teil|Vol\\.?|Book|Buch|Jahr|#)\\s*(\\d{1,3})\\b",
+            "^([^:–—()\\[\\]]{3,50}?)(?:[\\s]*[–—:-][\\s]*|\\s+)(?:Band|Bd\\.?|Teil|Vol\\.?|Volume|Book|Buch|Jahr|Nr\\.?|#)\\s*(\\d{1,3}|XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\\b",
             RegexOption.IGNORE_CASE
         )
         dashRegex.find(t)?.let { m ->
             val series = m.groupValues[1].trim()
-            val index = m.groupValues[2].toIntOrNull()
-            if (isValidSeriesCandidate(series)) return series to index
+            val index = m.groupValues[2].toIntOrNull() ?: parseRomanNumeral(m.groupValues[2])
+            if (isValidSeriesCandidate(series)) return series to index?.takeIf { it in 1..99 }
         }
 
         // Pattern 4: "Titel: A [Series Name] Novel (Book 1)"
@@ -431,6 +524,15 @@ object SeriesUniverseDetector {
             val series = m.groupValues[1].trim()
             val index = m.groupValues[2].toIntOrNull()
             if (isValidSeriesCandidate(series)) return series to index
+        }
+
+        // Pattern 5: "Der große Auftakt der XYZ-Trilogie" / "Finale der XYZ-Saga"
+        val auftaktRegex = Regex(
+            "(?:Auftakt|Beginn|Start|Fortsetzung|Finale|Abschluss)\\s+(?:der|zur)\\s+(?:großen\\s+|neuen\\s+|beliebten\\s+|epischen\\s+)?[„\"»]?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß0-9\\s-]{2,40}?)[“\"«]?-(?:Reihe|Serie|Trilogie|Dilogie|Saga|Chroniken)\\b"
+        )
+        auftaktRegex.find(t)?.let { m ->
+            val series = m.groupValues[1].trim()
+            if (isValidSeriesCandidate(series)) return series to extractVolumeNumber(t)
         }
 
         return null
@@ -463,7 +565,7 @@ object SeriesUniverseDetector {
 
         // Hyphenated series name: "der großen Empyrean-Reihe", "der neuen Woodshill-Serie", "der Schattenjäger-Chroniken"
         val hyphenSeriesRegex = Regex(
-            "\\bder\\s+(?:großen\\s+|neuen\\s+|beliebten\\s+|epischen\\s+|erfolgreichen\\s+|Bestseller-)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß0-9-]{2,35})-(?:Reihe|Serie|Trilogie|Dilogie|Saga|Chroniken)\\b"
+            "\\b(?:der|zur)\\s+(?:großen\\s+|neuen\\s+|beliebten\\s+|epischen\\s+|erfolgreichen\\s+|Bestseller-)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß0-9-]{2,35})-(?:Reihe|Serie|Trilogie|Dilogie|Saga|Chroniken)\\b"
         )
         hyphenSeriesRegex.find(description)?.let { m ->
             val series = m.groupValues[1].trim()
@@ -478,9 +580,9 @@ object SeriesUniverseDetector {
     fun extractVolumeNumber(text: String): Int? {
         if (text.isBlank()) return null
 
-        // 1. Explicit number: "Band 2", "Bd. 3", "Teil 1", "Jahr 4", "Book 2", "Vol. 1", "#3"
+        // 1. Explicit number: "Band 2", "Bd. 3", "Teil 1", "Jahr 4", "Book 2", "Vol. 1", "Nr. 3", "#3"
         val explicitRegex = Regex(
-            "(?:\\b(?:Band|Bd\\.?|Teil|Vol\\.?|Volume|Book|Buch|Jahr)\\s*(\\d{1,3})\\b|#(\\d{1,3})\\b)",
+            "(?:\\b(?:Band|Bd\\.?|Teil|Vol\\.?|Volume|Book|Buch|Jahr|Nr\\.?)\\s*(\\d{1,3})\\b|#(\\d{1,3})\\b)",
             RegexOption.IGNORE_CASE
         )
         explicitRegex.find(text)?.let { m ->
@@ -488,30 +590,17 @@ object SeriesUniverseDetector {
             if (n != null && n in 1..99) return n
         }
 
-        // 2. Numeric ordinal: "1. Band", "2. Teil", "3. Buch"
-        val numOrdinalRegex = Regex("\\b(\\d{1,2})\\.\\s*(?:Band|Teil|Buch)\\b", RegexOption.IGNORE_CASE)
+        // 2. Numeric ordinal: "1. Band", "2. Teil", "3. Buch", "2. Fall"
+        val numOrdinalRegex = Regex("\\b(\\d{1,2})\\.\\s*(?:Band|Teil|Buch|Fall|Abenteuer)\\b", RegexOption.IGNORE_CASE)
         numOrdinalRegex.find(text)?.let { m ->
             val n = m.groupValues[1].toIntOrNull()
             if (n != null && n in 1..50) return n
         }
 
-        // 3. Roman numerals: "Band I", "Band II", "Band III", "Band IV", "Band V", "Teil II"
-        val romanRegex = Regex("\\b(?:Band|Teil|Buch|Vol\\.?)\\s+(I|II|III|IV|V|VI|VII|VIII|IX|X)\\b")
+        // 3. Roman numerals: "Band I" .. "Band XII", "Teil III", "Vol. IV"
+        val romanRegex = Regex("\\b(?:Band|Bd\\.?|Teil|Buch|Book|Vol\\.?)\\s+(XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\\b")
         romanRegex.find(text)?.let { m ->
-            val roman = when (m.groupValues[1]) {
-                "I" -> 1
-                "II" -> 2
-                "III" -> 3
-                "IV" -> 4
-                "V" -> 5
-                "VI" -> 6
-                "VII" -> 7
-                "VIII" -> 8
-                "IX" -> 9
-                "X" -> 10
-                else -> null
-            }
-            if (roman != null) return roman
+            parseRomanNumeral(m.groupValues[1])?.let { return it }
         }
 
         // 4. German & English word ordinals
@@ -520,30 +609,52 @@ object SeriesUniverseDetector {
             1 to listOf(
                 "erste band", "erster band", "erstes buch", "erste buch", "erster teil", "erste teil",
                 "auftakt der", "auftakt zur", "auftaktband", "reihenauftakt", "serienauftakt",
-                "book one", "first book in", "volume one", "part one"
+                "erster fall", "erste fall", "book one", "first book in", "first installment", "volume one", "part one"
             ),
             2 to listOf(
                 "zweite band", "zweiter band", "zweites buch", "zweite buch", "zweiter teil", "zweite teil",
-                "book two", "second book in", "volume two", "part two", "finale der dilogie"
+                "zweiter fall", "book two", "second book in", "second installment", "volume two", "part two", "finale der dilogie"
             ),
             3 to listOf(
                 "dritte band", "dritter band", "drittes buch", "dritte buch", "dritter teil", "dritte teil",
-                "book three", "third book in", "volume three", "part three", "finale der trilogie", "abschluss der trilogie"
+                "dritter fall", "book three", "third book in", "volume three", "part three",
+                "finale der trilogie", "abschluss der trilogie", "letzter band der trilogie"
             ),
             4 to listOf(
-                "vierte band", "vierter band", "viertes buch", "vierter teil",
-                "book four", "fourth book in"
+                "vierte band", "vierter band", "viertes buch", "vierter teil", "vierter fall",
+                "book four", "fourth book in", "finale der tetralogie"
             ),
             5 to listOf(
-                "fünfte band", "fünfter band", "fünftes buch", "fünfter teil",
+                "fünfte band", "fünfter band", "fünftes buch", "fünfter teil", "fünfter fall",
                 "book five", "fifth book in"
-            )
+            ),
+            6 to listOf("sechste band", "sechster band", "sechstes buch", "sechster teil", "book six", "sixth book in"),
+            7 to listOf("siebte band", "siebter band", "siebtes buch", "siebter teil", "book seven", "seventh book in"),
+            8 to listOf("achte band", "achter band", "achtes buch", "achter teil", "book eight", "eighth book in"),
+            9 to listOf("neunte band", "neunter band", "neuntes buch", "neunter teil", "book nine", "ninth book in"),
+            10 to listOf("zehnte band", "zehnter band", "zehntes buch", "zehnter teil", "book ten", "tenth book in")
         )
         for ((num, phrases) in wordRules) {
             if (phrases.any { lower.contains(it) }) return num
         }
 
         return null
+    }
+
+    internal fun parseRomanNumeral(raw: String): Int? = when (raw.trim().uppercase()) {
+        "I" -> 1
+        "II" -> 2
+        "III" -> 3
+        "IV" -> 4
+        "V" -> 5
+        "VI" -> 6
+        "VII" -> 7
+        "VIII" -> 8
+        "IX" -> 9
+        "X" -> 10
+        "XI" -> 11
+        "XII" -> 12
+        else -> null
     }
 
     private fun extractUniverseFromText(text: String, existingUniverses: List<String>): String {
@@ -591,14 +702,15 @@ object SeriesUniverseDetector {
         val blacklist = setOf(
             "roman", "thriller", "fantasy", "romantasy", "krimi", "sachbuch", "bestseller",
             "taschenbuch", "hardcover", "ausgabe", "sonderausgabe", "neuausgabe", "edition",
-            "deutsch", "german", "english", "novel", "story", "geschichten", "buch", "band"
+            "deutsch", "german", "english", "novel", "story", "geschichten", "buch", "band",
+            "special edition", "deluxe edition", "farbschnitt", "limitierte ausgabe"
         )
         return cleaned.lowercase() !in blacklist
     }
 
     private fun cleanSeriesName(raw: String): String =
-        raw.trim().trim('"', '„', '“', '»', '«', '-', '–', '—', ':', ',')
+        raw.trim().trim('"', '„', '“', '»', '«', '-', '–', '—', ':', ',', ';')
 
     private fun cleanUniverseName(raw: String): String =
-        raw.trim().trim('"', '„', '“', '»', '«', '-', '–', '—', ':', ',')
+        raw.trim().trim('"', '„', '“', '»', '«', '-', '–', '—', ':', ',', ';')
 }

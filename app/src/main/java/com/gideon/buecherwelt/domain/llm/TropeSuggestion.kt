@@ -38,19 +38,31 @@ data class AiBookCompletion(
     val seriesIndex: Int? = null,
     val universeName: String = "",
     val spice: Int? = null,
-    val tropes: List<String> = emptyList()
+    val tropes: List<String> = emptyList(),
+    val mood: String = "",
+    val pacing: String = "",
+    val themes: List<String> = emptyList()
 )
 
 object LlmResponseParser {
 
     private val jsonObjectRegex = Regex("\\{[\\s\\S]*\\}")
+    private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun JsonPrimitive.stringContentOrNull(): String? = if (isString) content else null
 
+    private fun extractJsonObject(content: String): String? {
+        val stripped = content
+            .replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*```$"), "")
+            .trim()
+        return jsonObjectRegex.find(stripped)?.value
+    }
+
     fun parseTropeSuggestion(content: String): TropeSuggestion? {
-        val raw = jsonObjectRegex.find(content)?.value ?: return null
+        val raw = extractJsonObject(content) ?: return null
         return try {
-            val obj = Json.parseToJsonElement(raw).jsonObject
+            val obj = lenientJson.parseToJsonElement(raw).jsonObject
             TropeSuggestion(
                 tropes = obj["tropes"]?.jsonArray
                     ?.mapNotNull { it.jsonPrimitive.stringContentOrNull() }?.take(10) ?: emptyList(),
@@ -67,9 +79,9 @@ object LlmResponseParser {
     }
 
     fun parseBookRecommendations(content: String): List<LlmBookRecommendation> {
-        val raw = jsonObjectRegex.find(content)?.value ?: return emptyList()
+        val raw = extractJsonObject(content) ?: return emptyList()
         return try {
-            val obj = Json.parseToJsonElement(raw).jsonObject
+            val obj = lenientJson.parseToJsonElement(raw).jsonObject
             val books = obj["books"]?.jsonArray ?: return emptyList()
             books.mapNotNull { element ->
                 val book = element.jsonObject
@@ -86,9 +98,9 @@ object LlmResponseParser {
     }
 
     fun parseBookCompletion(content: String): AiBookCompletion? {
-        val raw = jsonObjectRegex.find(content)?.value ?: return null
+        val raw = extractJsonObject(content) ?: return null
         return try {
-            val obj = Json.parseToJsonElement(raw).jsonObject
+            val obj = lenientJson.parseToJsonElement(raw).jsonObject
             val found = obj["found"]?.jsonPrimitive?.content?.lowercase() != "false"
             AiBookCompletion(
                 found = found,
@@ -111,6 +123,13 @@ object LlmResponseParser {
                     ?.mapNotNull { it.jsonPrimitive.stringContentOrNull()?.trim() }
                     ?.filter { it.isNotBlank() }
                     ?.take(10)
+                    ?: emptyList(),
+                mood = obj["mood"]?.jsonPrimitive?.stringContentOrNull()?.trim().orEmpty(),
+                pacing = obj["pacing"]?.jsonPrimitive?.stringContentOrNull()?.trim().orEmpty(),
+                themes = obj["themes"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.stringContentOrNull()?.trim() }
+                    ?.filter { it.isNotBlank() }
+                    ?.take(6)
                     ?: emptyList()
             )
         } catch (e: Exception) {

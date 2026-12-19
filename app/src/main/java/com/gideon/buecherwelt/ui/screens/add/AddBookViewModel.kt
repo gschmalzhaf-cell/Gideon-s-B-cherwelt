@@ -3,16 +3,22 @@ package com.gideon.buecherwelt.ui.screens.add
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gideon.buecherwelt.data.local.ReadingStatus
+import com.gideon.buecherwelt.data.network.BookMetadata
 import com.gideon.buecherwelt.data.network.BookMetadataFetcher
 import com.gideon.buecherwelt.data.network.CoverCache
 import com.gideon.buecherwelt.data.network.FetchResult
+import com.gideon.buecherwelt.data.network.GenreNormalizer
+import com.gideon.buecherwelt.data.network.MetadataFusion
+import com.gideon.buecherwelt.data.network.SearchListResult
+import com.gideon.buecherwelt.data.network.WebBookResearch
 import com.gideon.buecherwelt.data.settings.LlmConfig
 import com.gideon.buecherwelt.data.settings.SettingsRepository
+import com.gideon.buecherwelt.domain.analysis.ReadingStatsCalculator
+import com.gideon.buecherwelt.domain.analysis.SeriesUniverseDetector
+import com.gideon.buecherwelt.domain.llm.BookAttributeInference
 import com.gideon.buecherwelt.domain.llm.CoverIdentifier
 import com.gideon.buecherwelt.domain.llm.LlmService
 import com.gideon.buecherwelt.domain.llm.TropeSuggestion
-import com.gideon.buecherwelt.data.network.BookMetadata
-import com.gideon.buecherwelt.data.network.SearchListResult
 import com.gideon.buecherwelt.domain.model.Book
 import com.gideon.buecherwelt.domain.model.Trope
 import com.gideon.buecherwelt.domain.repository.BookRepository
@@ -82,6 +88,8 @@ data class AddBookUiState(
     val searchResults: List<BookMetadata> = emptyList(),
     val searchResultsEmpty: Boolean = false,
     val aiCompletionLoading: Boolean = false,
+    val researchSources: List<String> = emptyList(),
+    val researchUpdatedFields: List<String> = emptyList(),
     val allTropes: List<Trope> = emptyList(),
     val suggestions: TropeSuggestion? = null,
     val suggestionLoading: Boolean = false,
@@ -100,7 +108,8 @@ class AddBookViewModel(
     settingsRepository: SettingsRepository,
     private val llmService: LlmService,
     private val coverIdentifier: CoverIdentifier,
-    private val editBookId: Long?
+    private val editBookId: Long?,
+    private val webBookResearch: WebBookResearch? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AddBookUiState(editBookId = editBookId))
@@ -167,7 +176,9 @@ class AddBookViewModel(
     }
 
     fun dismissError() = _state.update { it.copy(error = null) }
-    fun dismissStatusInfo() = _state.update { it.copy(statusInfo = null) }
+    fun dismissStatusInfo() = _state.update {
+        it.copy(statusInfo = null, researchSources = emptyList(), researchUpdatedFields = emptyList())
+    }
     fun clearSearchResults() = _state.update { it.copy(searchResults = emptyList(), searchResultsEmpty = false) }
 
     fun onIsbnSubmitted(rawIsbn: String) {
@@ -177,10 +188,12 @@ class AddBookViewModel(
                 it.copy(
                     loading = true,
                     error = null,
-                    statusInfo = null,
+                    statusInfo = "Recherchiere ISBN über DNB, Google Books, Open Library & Apple Books…",
                     suggestions = null,
                     searchResults = emptyList(),
-                    searchResultsEmpty = false
+                    searchResultsEmpty = false,
+                    researchSources = emptyList(),
+                    researchUpdatedFields = emptyList()
                 )
             }
             val kinds = BookMetadataFetcher.classifyIdentifier(rawIsbn)
@@ -195,10 +208,11 @@ class AddBookViewModel(
                     _state.update {
                         it.copy(
                             loading = false,
+                            statusInfo = null,
                             error = if (isAsin) {
-                                "Zu dieser ASIN wurden keine Katalogdaten gefunden (Open Library id_amazon, Amazon-Produktseite, Audnex & Google Books geprüft). Tipp: Nutze die Titel-Suche oder fülle Titel + Autor:in mit KI aus."
+                                "Zu dieser ASIN wurden keine Katalogdaten gefunden (Open Library id_amazon, Amazon-Produktseite, Audnex & Google Books geprüft). Tipp: Nutze die Titel-Suche oder fülle Titel + Autor:in aus."
                             } else {
-                                "Zu dieser ISBN wurden keine Daten gefunden (Google Books, Open Library, DNB, Apple Books & Goodreads geprüft). Tipp: Prüfe die Ziffern, nutze die Titel-Suche oder lege das Buch unten manuell an."
+                                "Zu dieser ISBN wurden keine Daten gefunden (DNB, Google Books, Open Library, Apple Books & Goodreads geprüft). Tipp: Prüfe die Ziffern, nutze die Titel-Suche oder lege das Buch unten manuell an."
                             }
                         )
                     }
@@ -206,11 +220,12 @@ class AddBookViewModel(
                 is FetchResult.NoNetwork -> _state.update {
                     it.copy(
                         loading = false,
+                        statusInfo = null,
                         error = "Keine Netzwerkverbindung. Manuelle Erfassung ist trotzdem möglich."
                     )
                 }
                 is FetchResult.Error -> _state.update {
-                    it.copy(loading = false, error = result.message)
+                    it.copy(loading = false, statusInfo = null, error = result.message)
                 }
             }
         }
@@ -223,23 +238,23 @@ class AddBookViewModel(
                 it.copy(
                     loading = true,
                     error = null,
-                    statusInfo = null,
+                    statusInfo = "Suche in DNB, Google Books, Open Library, Apple Books & Goodreads…",
                     searchResults = emptyList(),
                     searchResultsEmpty = false
                 )
             }
             when (val res = metadataFetcher.searchByTitle(titleQuery, authorQuery)) {
                 is SearchListResult.Success -> _state.update {
-                    it.copy(loading = false, searchResults = res.items, searchResultsEmpty = false)
+                    it.copy(loading = false, statusInfo = null, searchResults = res.items, searchResultsEmpty = false)
                 }
                 is SearchListResult.Empty -> _state.update {
-                    it.copy(loading = false, searchResults = emptyList(), searchResultsEmpty = true)
+                    it.copy(loading = false, statusInfo = null, searchResults = emptyList(), searchResultsEmpty = true)
                 }
                 is SearchListResult.NoNetwork -> _state.update {
-                    it.copy(loading = false, error = "Keine Netzwerkverbindung für die Titelsuche.")
+                    it.copy(loading = false, statusInfo = null, error = "Keine Netzwerkverbindung für die Titelsuche.")
                 }
                 is SearchListResult.Error -> _state.update {
-                    it.copy(loading = false, error = res.message)
+                    it.copy(loading = false, statusInfo = null, error = res.message)
                 }
             }
         }
@@ -251,20 +266,81 @@ class AddBookViewModel(
                 it.copy(
                     loading = true,
                     error = null,
+                    statusInfo = "Vertiefe Buchdetails über DNB, Open Library Works & Wikidata…",
                     searchResults = emptyList(),
                     searchResultsEmpty = false
                 )
             }
-            val enriched = if (meta.isbn != null && (meta.description.isBlank() || meta.coverUrl.isNullOrBlank())) {
-                when (val r = metadataFetcher.fetchByIsbn(meta.isbn)) {
-                    is FetchResult.Success -> r.metadata.copy(
-                        coverUrl = r.metadata.coverUrl ?: meta.coverUrl,
-                        description = r.metadata.description.ifBlank { meta.description }
-                    )
-                    else -> meta
-                }
+            val deep = metadataFetcher.deepResearch(
+                isbn = meta.isbn,
+                title = meta.title,
+                author = meta.author
+            )
+            val merged = if (deep != null) {
+                MetadataFusion.fuse(
+                    candidates = listOf(meta, deep),
+                    targetTitle = meta.title,
+                    targetAuthor = meta.author,
+                    targetIsbn = meta.isbn
+                ) ?: meta
             } else meta
-            applyMetadata(enriched, enriched.isbn)
+            applyMetadata(merged, merged.isbn)
+        }
+    }
+
+    /**
+     * Tiefenrecherche für das aktuelle Formular – funktioniert AUCH OHNE LLM-API-Key!
+     * Kombiniert Multi-Source-Katalogrecherche (DNB, Google Books, Open Library Works, Apple Books,
+     * Wikidata/Wikipedia + Web JSON-LD), deterministische Buch-Intelligenz (Genre, Subgenre, 72 Tropes,
+     * Reihe, Band, Universum, Spice) und – sofern konfiguriert – faktenbasierte KI-Synthese.
+     * Überschreibt keine bereits manuell ausgefüllten Felder.
+     */
+    fun deepResearchCurrentForm(
+        identifier: String = "",
+        title: String = "",
+        subtitle: String = "",
+        author: String = "",
+        publisher: String = "",
+        publishedYear: Int? = null,
+        pageCount: Int? = null,
+        language: String = "",
+        description: String = "",
+        genre: String = "",
+        subgenre: String = "",
+        seriesName: String = "",
+        seriesIndex: Int? = null,
+        universeName: String = "",
+        spice: Int = 0,
+        selectedTropes: Set<String> = emptySet(),
+        coverUrl: String? = null,
+        coverPath: String? = null
+    ) {
+        if (identifier.isBlank() && title.isBlank()) {
+            _state.update { it.copy(error = "Bitte mindestens einen Buchtitel oder eine Kennung (ISBN/ASIN) eingeben.") }
+            return
+        }
+        viewModelScope.launch {
+            runDeepResearchInternal(
+                identifier = identifier,
+                title = title,
+                subtitle = subtitle,
+                author = author,
+                publisher = publisher,
+                publishedYear = publishedYear,
+                pageCount = pageCount,
+                language = language,
+                description = description,
+                genre = genre,
+                subgenre = subgenre,
+                seriesName = seriesName,
+                seriesIndex = seriesIndex,
+                universeName = universeName,
+                spice = spice,
+                selectedTropes = selectedTropes,
+                coverUrl = coverUrl,
+                coverPath = coverPath,
+                useLlmIfConfigured = true
+            )
         }
     }
 
@@ -320,6 +396,266 @@ class AddBookViewModel(
         }
     }
 
+    private suspend fun runDeepResearchInternal(
+        identifier: String = "",
+        title: String = "",
+        subtitle: String = "",
+        author: String = "",
+        publisher: String = "",
+        publishedYear: Int? = null,
+        pageCount: Int? = null,
+        language: String = "",
+        description: String = "",
+        genre: String = "",
+        subgenre: String = "",
+        seriesName: String = "",
+        seriesIndex: Int? = null,
+        universeName: String = "",
+        spice: Int = 0,
+        selectedTropes: Set<String> = emptySet(),
+        coverUrl: String? = null,
+        coverPath: String? = null,
+        useLlmIfConfigured: Boolean = true
+    ): Boolean {
+        _state.update {
+            it.copy(
+                aiCompletionLoading = true,
+                error = null,
+                statusInfo = "Durchsuche DNB, Google Books, Open Library, Apple Books & Wikidata…",
+                researchSources = emptyList(),
+                researchUpdatedFields = emptyList()
+            )
+        }
+
+        val cleanIsbn = BookMetadataFetcher.normalizeIsbn(identifier) ?: _state.value.formInit?.isbn
+        val sourcesUsed = LinkedHashSet<String>()
+
+        // 1. Multi-Source-Katalogrecherche zuerst (reale Fakten statt Blindflug!)
+        var onlineMeta: BookMetadata? = metadataFetcher.deepResearch(
+            isbn = cleanIsbn,
+            title = title.trim(),
+            author = author.trim()
+        ) { phase ->
+            _state.update { it.copy(statusInfo = phase) }
+        }
+        if (onlineMeta == null && identifier.isNotBlank()) {
+            when (val r = metadataFetcher.fetchByIdentifier(identifier.trim())) {
+                is FetchResult.Success -> onlineMeta = r.metadata
+                else -> Unit
+            }
+        }
+        onlineMeta?.sources?.forEach { sourcesUsed += it }
+
+        // 2. Web JSON-LD Fallback falls wichtige Felder noch fehlen
+        if ((onlineMeta == null || onlineMeta.description.length < 60 || onlineMeta.pageCount == null) &&
+            webBookResearch != null && title.isNotBlank()
+        ) {
+            _state.update { it.copy(statusInfo = "Prüfe Verlags- & Buchhandelsdaten…") }
+            val webMeta = try {
+                webBookResearch.researchMissingFields(title.trim(), author.trim(), cleanIsbn)
+            } catch (_: Exception) {
+                null
+            }
+            if (webMeta != null) {
+                sourcesUsed += "Web"
+                onlineMeta = if (onlineMeta == null) webMeta else MetadataFusion.fuse(
+                    candidates = listOf(onlineMeta, webMeta),
+                    targetTitle = title.trim(),
+                    targetAuthor = author.trim(),
+                    targetIsbn = cleanIsbn
+                ) ?: onlineMeta
+            }
+        }
+
+        // 3. Deterministische lokale Intelligenz auf Katalog- + Eingabedaten
+        val interimTitle = title.ifBlank { onlineMeta?.title.orEmpty() }
+        val interimSubtitle = subtitle.ifBlank { onlineMeta?.subtitle.orEmpty() }
+        val interimAuthor = author.ifBlank { onlineMeta?.author.orEmpty() }
+        val interimDesc = description.ifBlank { onlineMeta?.description.orEmpty() }
+        val seriesHints = buildList {
+            onlineMeta?.seriesNameHint?.takeIf { it.isNotBlank() }?.let { s ->
+                add(onlineMeta?.seriesIndexHint?.let { "$s #$it" } ?: s)
+            }
+            addAll(onlineMeta?.seriesHints.orEmpty())
+        }.distinct()
+
+        val inferred = BookAttributeInference.analyze(
+            title = interimTitle,
+            subtitle = interimSubtitle,
+            author = interimAuthor,
+            description = interimDesc,
+            categories = (listOfNotNull(genre.takeIf { it.isNotBlank() }, subgenre.takeIf { it.isNotBlank() }) + onlineMeta?.categories.orEmpty()).distinct(),
+            subjects = onlineMeta?.subjects.orEmpty(),
+            seriesHints = seriesHints,
+            catalog = _state.value.allTropes,
+            existingSeries = _state.value.seriesNames,
+            existingUniverses = _state.value.universeNames
+        )
+
+        // 4. Optionale faktenbasierte KI-Synthese
+        var completion: com.gideon.buecherwelt.domain.llm.AiBookCompletion? = null
+        if (useLlmIfConfigured && llmConfig.isConfigured) {
+            _state.update { it.copy(statusInfo = "KI wertet Katalogdaten aus & ergänzt fehlende Punkte…") }
+            val needsGermanDesc = interimDesc.length < 60 || !MetadataFusion.isLikelyGerman(interimDesc)
+            completion = llmService.groundedDeepResearch(
+                config = llmConfig,
+                title = interimTitle.ifBlank { title.trim() },
+                subtitle = interimSubtitle,
+                author = interimAuthor,
+                isbn = cleanIsbn ?: onlineMeta?.isbn.orEmpty(),
+                publisher = publisher.ifBlank { onlineMeta?.publisher.orEmpty() },
+                publishedYear = publishedYear ?: onlineMeta?.publishedYear,
+                pageCount = pageCount ?: onlineMeta?.pageCount,
+                language = language.ifBlank { onlineMeta?.language.orEmpty() },
+                existingDescription = interimDesc,
+                existingGenre = genre.ifBlank { inferred.genre },
+                existingSubgenre = subgenre.ifBlank { inferred.subgenre },
+                existingSeriesName = seriesName.ifBlank { inferred.seriesName },
+                existingSeriesIndex = seriesIndex ?: inferred.seriesIndex,
+                existingUniverseName = universeName.ifBlank { inferred.universeName },
+                catalogMetadata = onlineMeta,
+                needsGermanDescription = needsGermanDesc
+            )
+            if (completion != null && completion.found) {
+                sourcesUsed += "KI"
+            } else {
+                completion = null
+            }
+        }
+
+        if (onlineMeta == null && completion == null && inferred.tropes.isEmpty() && inferred.genre.isBlank() && inferred.seriesName.isBlank()) {
+            _state.update {
+                it.copy(
+                    loading = false,
+                    aiCompletionLoading = false,
+                    statusInfo = null,
+                    error = "Keine weiteren Buchdaten in den Katalogen gefunden. Prüfe Titel/Autor:in oder ergänze die Felder manuell."
+                )
+            }
+            return false
+        }
+
+        val finalTitle = title.ifBlank { onlineMeta?.title.orEmpty() }.ifBlank { completion?.title.orEmpty() }
+        val finalSubtitle = subtitle.ifBlank { onlineMeta?.subtitle.orEmpty() }.ifBlank { completion?.subtitle.orEmpty() }
+        val finalAuthor = author.ifBlank { onlineMeta?.author.orEmpty() }.ifBlank { completion?.author.orEmpty() }
+        val finalIsbn = cleanIsbn
+            ?: onlineMeta?.isbn
+            ?: completion?.isbn?.let { BookMetadataFetcher.normalizeIsbn(it) }
+        val finalPublisher = publisher.ifBlank { onlineMeta?.publisher.orEmpty() }.ifBlank { completion?.publisher.orEmpty() }
+        val finalYear = publishedYear ?: onlineMeta?.publishedYear ?: completion?.publishedYear
+        val finalPages = pageCount ?: onlineMeta?.pageCount ?: completion?.pageCount
+        val finalLang = language.ifBlank { onlineMeta?.language.orEmpty() }.ifBlank { completion?.language.orEmpty() }
+
+        val finalDesc = when {
+            description.isNotBlank() -> description
+            completion != null && completion.description.length >= 60 && !MetadataFusion.isLikelyGerman(onlineMeta?.description.orEmpty()) ->
+                completion.description
+            !onlineMeta?.description.isNullOrBlank() -> onlineMeta!!.description
+            else -> completion?.description.orEmpty()
+        }
+
+        val finalGenre = if (!GenreNormalizer.isRawOrGenericGenre(genre)) {
+            genre
+        } else {
+            inferred.genre.ifBlank { completion?.genre.orEmpty() }.ifBlank { onlineMeta?.categories?.firstOrNull().orEmpty() }.ifBlank { genre }
+        }
+        val finalSubgenre = subgenre.ifBlank {
+            inferred.subgenre.ifBlank { completion?.subgenre.orEmpty() }
+                .ifBlank { onlineMeta?.categories?.getOrNull(1).orEmpty() }
+                .takeIf { !it.equals(finalGenre, ignoreCase = true) }.orEmpty()
+        }
+
+        val finalSeries = seriesName.ifBlank { inferred.seriesName }.ifBlank { onlineMeta?.seriesNameHint.orEmpty() }.ifBlank { completion?.seriesName.orEmpty() }
+        val finalSeriesIdx = seriesIndex ?: inferred.seriesIndex ?: onlineMeta?.seriesIndexHint ?: completion?.seriesIndex
+        val finalUniverse = universeName.ifBlank { inferred.universeName }.ifBlank { onlineMeta?.universeHint.orEmpty() }.ifBlank { completion?.universeName.orEmpty() }
+        val finalSpice = if (spice > 0) spice else (completion?.spice ?: inferred.spice ?: 0)
+
+        val discoveredTropes = (completion?.tropes.orEmpty() + inferred.tropes).filter { it.isNotBlank() }.distinct().take(7)
+        val finalTropes = (selectedTropes + discoveredTropes).toSet()
+
+        val finalCoverUrl = coverUrl ?: onlineMeta?.coverUrl
+        val finalCoverPath = coverPath ?: coverCache.downloadWithFallback(
+            primaryUrl = finalCoverUrl,
+            isbn = finalIsbn,
+            key = CoverCache.keyFor(finalIsbn, finalTitle, finalAuthor),
+            forceRefresh = false
+        )
+
+        val updatedFields = buildList {
+            if (finalIsbn != null && cleanIsbn == null) add("ISBN")
+            if (finalSubtitle.isNotBlank() && subtitle.isBlank()) add("Untertitel")
+            if (finalAuthor.isNotBlank() && author.isBlank()) add("Autor:in")
+            if (finalPublisher.isNotBlank() && publisher.isBlank()) add("Verlag")
+            if (finalYear != null && publishedYear == null) add("Jahr")
+            if (finalPages != null && pageCount == null) add("Seitenzahl")
+            if (finalGenre.isNotBlank() && finalGenre != genre) add("Genre")
+            if (finalSubgenre.isNotBlank() && subgenre.isBlank()) add("Subgenre")
+            if (finalSeries.isNotBlank() && seriesName.isBlank()) add("Buchreihe")
+            if (finalSeriesIdx != null && seriesIndex == null) add("Band")
+            if (finalUniverse.isNotBlank() && universeName.isBlank()) add("Universum")
+            if (finalDesc.isNotBlank() && description.isBlank()) add("Klappentext")
+            val addedTropes = (finalTropes - selectedTropes).size
+            if (addedTropes > 0) add("$addedTropes Tropes")
+            if (finalCoverPath != null && coverPath == null) add("Cover")
+        }
+
+        val sourcesList = sourcesUsed.toList()
+        val infoMsg = when {
+            updatedFields.isNotEmpty() && sourcesList.isNotEmpty() ->
+                "Recherchiert via ${sourcesList.joinToString(", ")} · Ergänzt: ${updatedFields.joinToString(", ")}"
+            updatedFields.isNotEmpty() ->
+                "Ergänzt: ${updatedFields.joinToString(", ")}"
+            sourcesList.isNotEmpty() ->
+                "Geprüft via ${sourcesList.joinToString(", ")} – alle gefundenen Felder waren bereits ausgefüllt."
+            else ->
+                "Lokale Buch-Intelligenz ausgeführt."
+        }
+
+        _state.update {
+            it.copy(
+                loading = false,
+                aiCompletionLoading = false,
+                searchResults = emptyList(),
+                searchResultsEmpty = false,
+                statusInfo = infoMsg,
+                researchSources = sourcesList,
+                researchUpdatedFields = updatedFields,
+                suggestions = TropeSuggestion(
+                    tropes = discoveredTropes,
+                    genres = listOfNotNull(finalGenre.takeIf { g -> g.isNotBlank() }, finalSubgenre.takeIf { g -> g.isNotBlank() }),
+                    spice = finalSpice,
+                    seriesName = finalSeries,
+                    seriesIndex = finalSeriesIdx,
+                    universeName = finalUniverse
+                ),
+                formInit = FormInit(
+                    isbn = finalIsbn,
+                    title = finalTitle,
+                    subtitle = finalSubtitle,
+                    author = finalAuthor,
+                    publisher = finalPublisher,
+                    publishedYear = finalYear,
+                    pageCount = finalPages,
+                    language = finalLang,
+                    description = finalDesc,
+                    genre = finalGenre,
+                    subgenre = finalSubgenre,
+                    spice = finalSpice,
+                    rating = _state.value.formInit?.rating,
+                    status = _state.value.formInit?.status ?: ReadingStatus.PLANNED,
+                    notes = _state.value.formInit?.notes.orEmpty(),
+                    seriesName = finalSeries,
+                    seriesIndex = finalSeriesIdx,
+                    universeName = finalUniverse,
+                    tropes = finalTropes,
+                    coverUrl = finalCoverUrl,
+                    coverPath = finalCoverPath
+                )
+            )
+        }
+        return true
+    }
+
     private suspend fun runAiCompletionInternal(
         identifier: String = "",
         title: String = "",
@@ -339,115 +675,27 @@ class AddBookViewModel(
         selectedTropes: Set<String> = emptySet(),
         coverUrl: String? = null,
         coverPath: String? = null
-    ): Boolean {
-        _state.update { it.copy(aiCompletionLoading = true, error = null, statusInfo = null) }
-        val completion = llmService.completeBook(
-            config = llmConfig,
-            identifier = identifier.trim(),
-            title = title.trim(),
-            subtitle = subtitle.trim(),
-            author = author.trim(),
-            publisher = publisher.trim(),
-            publishedYear = publishedYear,
-            pageCount = pageCount,
-            description = description.trim(),
-            genre = genre.trim(),
-            seriesName = seriesName.trim(),
-            universeName = universeName.trim()
-        )
-        if (completion == null || !completion.found || (completion.title.isBlank() && title.isBlank())) {
-            _state.update {
-                it.copy(
-                    loading = false,
-                    aiCompletionLoading = false,
-                    error = "Die KI konnte das Buch anhand dieser Angaben nicht sicher identifizieren."
-                )
-            }
-            return false
-        }
-
-        val resolvedIsbn = BookMetadataFetcher.normalizeIsbn(identifier)
-            ?: BookMetadataFetcher.normalizeIsbn(completion.isbn)
-            ?: _state.value.formInit?.isbn
-
-        // Online-Katalog IMMER abfragen (verlässliche Fakten + Cover); ASIN/Links laufen über fetchByIdentifier
-        var onlineMeta: BookMetadata? = null
-        val lookup = when {
-            resolvedIsbn != null -> metadataFetcher.fetchByIdentifier(resolvedIsbn)
-            identifier.isNotBlank() -> metadataFetcher.fetchByIdentifier(identifier.trim())
-            else -> metadataFetcher.findByTitleAuthor(
-                title.ifBlank { completion.title },
-                author.ifBlank { completion.author }
-            )
-        }
-        if (lookup is FetchResult.Success) {
-            onlineMeta = lookup.metadata
-        }
-
-        // Katalogdaten haben Vorrang vor KI-Schätzungen – die KI füllt nur Lücken
-        val finalTitle = title.ifBlank { onlineMeta?.title.orEmpty() }.ifBlank { completion.title }
-        val finalAuthor = author.ifBlank { onlineMeta?.author.orEmpty() }.ifBlank { completion.author }
-        val finalDesc = description.ifBlank { onlineMeta?.description.orEmpty() }.ifBlank { completion.description }
-
-        val finalCoverUrl = coverUrl ?: onlineMeta?.coverUrl
-        val finalCoverPath = coverPath ?: coverCache.downloadWithFallback(
-            primaryUrl = finalCoverUrl,
-            isbn = resolvedIsbn ?: onlineMeta?.isbn,
-            key = CoverCache.keyFor(resolvedIsbn ?: onlineMeta?.isbn, finalTitle, finalAuthor),
-            forceRefresh = false
-        )
-
-        val finalSubtitle = subtitle.ifBlank { onlineMeta?.subtitle.orEmpty() }.ifBlank { completion.subtitle }
-
-        val detectedSU = com.gideon.buecherwelt.domain.analysis.SeriesUniverseDetector.detect(
-            title = finalTitle,
-            subtitle = finalSubtitle,
-            author = finalAuthor,
-            description = finalDesc,
-            apiSeries = onlineMeta?.seriesHints.orEmpty(),
-            existingSeries = _state.value.seriesNames,
-            existingUniverses = _state.value.universeNames
-        )
-
-        val finalSeries = seriesName.ifBlank { completion.seriesName }.ifBlank { detectedSU.seriesName }
-        val finalSeriesIdx = seriesIndex ?: completion.seriesIndex ?: detectedSU.seriesIndex
-        val finalUniverse = universeName.ifBlank { completion.universeName }.ifBlank { detectedSU.universeName }
-        val finalTropes = (selectedTropes + completion.tropes).filter { it.isNotBlank() }.toSet()
-
-        _state.update {
-            it.copy(
-                loading = false,
-                aiCompletionLoading = false,
-                searchResults = emptyList(),
-                searchResultsEmpty = false,
-                statusInfo = "Buchdaten & Cover durch KI und Katalogsuche vervollständigt.",
-                formInit = FormInit(
-                    isbn = resolvedIsbn ?: onlineMeta?.isbn,
-                    title = finalTitle,
-                    subtitle = finalSubtitle,
-                    author = finalAuthor,
-                    publisher = publisher.ifBlank { onlineMeta?.publisher.orEmpty() }.ifBlank { completion.publisher },
-                    publishedYear = publishedYear ?: onlineMeta?.publishedYear ?: completion.publishedYear,
-                    pageCount = pageCount ?: onlineMeta?.pageCount ?: completion.pageCount,
-                    language = language.ifBlank { onlineMeta?.language.orEmpty() }.ifBlank { completion.language },
-                    description = finalDesc,
-                    genre = genre.ifBlank { onlineMeta?.categories?.firstOrNull().orEmpty() }.ifBlank { completion.genre },
-                    subgenre = subgenre.ifBlank { onlineMeta?.categories?.getOrNull(1).orEmpty() }.ifBlank { completion.subgenre },
-                    spice = if (spice > 0) spice else (completion.spice ?: 0),
-                    rating = _state.value.formInit?.rating,
-                    status = _state.value.formInit?.status ?: ReadingStatus.PLANNED,
-                    notes = _state.value.formInit?.notes.orEmpty(),
-                    seriesName = finalSeries,
-                    seriesIndex = finalSeriesIdx,
-                    universeName = finalUniverse,
-                    tropes = finalTropes,
-                    coverUrl = finalCoverUrl,
-                    coverPath = finalCoverPath
-                )
-            )
-        }
-        return true
-    }
+    ): Boolean = runDeepResearchInternal(
+        identifier = identifier,
+        title = title,
+        subtitle = subtitle,
+        author = author,
+        publisher = publisher,
+        publishedYear = publishedYear,
+        pageCount = pageCount,
+        language = language,
+        description = description,
+        genre = genre,
+        subgenre = subgenre,
+        seriesName = seriesName,
+        seriesIndex = seriesIndex,
+        universeName = universeName,
+        spice = spice,
+        selectedTropes = selectedTropes,
+        coverUrl = coverUrl,
+        coverPath = coverPath,
+        useLlmIfConfigured = true
+    )
 
     fun onCoverImageFailed() {
         _state.update { it.copy(loading = false, error = "Bild konnte nicht geladen werden.") }
@@ -492,30 +740,61 @@ class AddBookViewModel(
             key = CoverCache.keyFor(effectiveIsbn, meta.title, meta.author),
             forceRefresh = true
         )
-        val detectedSU = com.gideon.buecherwelt.domain.analysis.SeriesUniverseDetector.detect(
+        val seriesHints = buildList {
+            if (meta.seriesNameHint.isNotBlank()) {
+                add(meta.seriesIndexHint?.let { "${meta.seriesNameHint} #$it" } ?: meta.seriesNameHint)
+            }
+            addAll(meta.seriesHints)
+        }.distinct()
+
+        val inferred = BookAttributeInference.analyze(
             title = meta.title,
             subtitle = meta.subtitle,
             author = meta.author,
             description = meta.description,
-            apiSeries = meta.seriesHints,
+            categories = meta.categories,
+            subjects = meta.subjects,
+            seriesHints = seriesHints,
+            catalog = _state.value.allTropes,
             existingSeries = _state.value.seriesNames,
             existingUniverses = _state.value.universeNames
         )
-        val localSuggestions = com.gideon.buecherwelt.domain.analysis.ReadingStatsCalculator
-            .inferBookIntelligence(
-                title = "${meta.title} ${meta.subtitle}".trim(),
-                description = "${meta.description} ${meta.author} ${detectedSU.seriesName} ${detectedSU.universeName}",
-                categories = meta.categories,
-                catalog = _state.value.allTropes
-            ).copy(
-                seriesName = detectedSU.seriesName,
-                seriesIndex = detectedSU.seriesIndex,
-                universeName = detectedSU.universeName
-            )
+        val fallbackLocal = ReadingStatsCalculator.inferBookIntelligence(
+            title = "${meta.title} ${meta.subtitle}".trim(),
+            description = "${meta.description} ${meta.author} ${inferred.seriesName} ${inferred.universeName}",
+            categories = meta.categories,
+            catalog = _state.value.allTropes
+        )
+        val allTropes = (inferred.tropes + fallbackLocal.tropes).distinct().take(6)
+        val resolvedGenre = inferred.genre.ifBlank { meta.categories.firstOrNull().orEmpty() }
+            .ifBlank { fallbackLocal.genres.firstOrNull().orEmpty() }
+        val resolvedSubgenre = inferred.subgenre.ifBlank { meta.categories.getOrNull(1).orEmpty() }
+            .ifBlank { fallbackLocal.genres.getOrNull(1).orEmpty() }
+            .takeIf { !it.equals(resolvedGenre, ignoreCase = true) }.orEmpty()
+        val resolvedSeries = inferred.seriesName.ifBlank { meta.seriesNameHint }
+        val resolvedIndex = inferred.seriesIndex ?: meta.seriesIndexHint
+        val resolvedUniverse = inferred.universeName.ifBlank { meta.universeHint }
+        val resolvedSpice = inferred.spice ?: fallbackLocal.spice ?: 0
+
+        val localSuggestions = TropeSuggestion(
+            tropes = allTropes,
+            genres = listOfNotNull(resolvedGenre.takeIf { it.isNotBlank() }, resolvedSubgenre.takeIf { it.isNotBlank() }),
+            spice = resolvedSpice,
+            seriesName = resolvedSeries,
+            seriesIndex = resolvedIndex,
+            universeName = resolvedUniverse
+        )
+
+        val statusSummary = if (meta.sources.isNotEmpty()) {
+            "Recherchiert via ${meta.sources.joinToString(", ")}"
+        } else null
+
         _state.update {
             it.copy(
                 loading = false,
-                statusInfo = null,
+                statusInfo = statusSummary,
+                researchSources = meta.sources,
+                researchUpdatedFields = emptyList(),
                 suggestions = if (
                     localSuggestions.tropes.isNotEmpty() ||
                     localSuggestions.genres.isNotEmpty() ||
@@ -531,15 +810,13 @@ class AddBookViewModel(
                     pageCount = meta.pageCount,
                     language = meta.language,
                     description = meta.description,
-                    genre = meta.categories.firstOrNull()
-                        ?: localSuggestions.genres.firstOrNull().orEmpty(),
-                    subgenre = meta.categories.getOrNull(1)
-                        ?: localSuggestions.genres.getOrNull(1).orEmpty(),
-                    spice = localSuggestions.spice ?: 0,
-                    seriesName = detectedSU.seriesName,
-                    seriesIndex = detectedSU.seriesIndex,
-                    universeName = detectedSU.universeName,
-                    tropes = localSuggestions.tropes.take(5).toSet(),
+                    genre = resolvedGenre,
+                    subgenre = resolvedSubgenre,
+                    spice = resolvedSpice,
+                    seriesName = resolvedSeries,
+                    seriesIndex = resolvedIndex,
+                    universeName = resolvedUniverse,
+                    tropes = allTropes.take(5).toSet(),
                     coverUrl = meta.coverUrl,
                     coverPath = coverPath
                 )
@@ -565,33 +842,31 @@ class AddBookViewModel(
             (currentSubgenre ?: form?.subgenre)?.takeIf { it.isNotBlank() }
         )
 
-        val detectedSU = com.gideon.buecherwelt.domain.analysis.SeriesUniverseDetector.detect(
+        val inferred = BookAttributeInference.analyze(
             title = title,
             subtitle = subtitle,
             author = author,
             description = description,
+            categories = categories,
+            catalog = _state.value.allTropes,
             existingSeries = _state.value.seriesNames,
             existingUniverses = _state.value.universeNames
         )
-
-        val localFallback = com.gideon.buecherwelt.domain.analysis.ReadingStatsCalculator
-            .inferBookIntelligence(
-                title = "$title $subtitle".trim(),
-                description = "$description $author ${detectedSU.seriesName} ${detectedSU.universeName}",
-                categories = categories,
-                catalog = _state.value.allTropes
-            ).copy(
-                seriesName = detectedSU.seriesName,
-                seriesIndex = detectedSU.seriesIndex,
-                universeName = detectedSU.universeName
-            )
+        val localFallback = TropeSuggestion(
+            tropes = inferred.tropes,
+            genres = inferred.genres,
+            spice = inferred.spice,
+            seriesName = inferred.seriesName,
+            seriesIndex = inferred.seriesIndex,
+            universeName = inferred.universeName
+        )
 
         if (!llmConfig.isConfigured) {
             _state.update {
                 it.copy(
                     suggestions = localFallback,
                     error = if (localFallback.tropes.isEmpty() && localFallback.genres.isEmpty()) {
-                        "Für mehr Vorschläge Klappentext eingeben oder einen LLM-Key in den Einstellungen hinterlegen."
+                        "Für mehr Vorschläge Klappentext eingeben, oben „Weitere Punkte recherchieren“ tippen oder einen LLM-Key hinterlegen."
                     } else null
                 )
             }
@@ -607,9 +882,10 @@ class AddBookViewModel(
                 categories = categories
             )?.let { llmSug ->
                 llmSug.copy(
-                    seriesName = llmSug.seriesName.ifBlank { detectedSU.seriesName },
-                    seriesIndex = llmSug.seriesIndex ?: detectedSU.seriesIndex,
-                    universeName = llmSug.universeName.ifBlank { detectedSU.universeName }
+                    tropes = (llmSug.tropes + localFallback.tropes).distinct().take(8),
+                    seriesName = llmSug.seriesName.ifBlank { inferred.seriesName },
+                    seriesIndex = llmSug.seriesIndex ?: inferred.seriesIndex,
+                    universeName = llmSug.universeName.ifBlank { inferred.universeName }
                 )
             }
             _state.update {
@@ -617,7 +893,7 @@ class AddBookViewModel(
                     suggestionLoading = false,
                     suggestions = suggestion ?: localFallback,
                     error = if (suggestion == null) {
-                        "LLM-Abfrage nicht erreichbar – intelligente lokale Analyse aus dem Klappentext angezeigt."
+                        "LLM-Abfrage nicht erreichbar – intelligente lokale Analyse aus den Buchdaten angezeigt."
                     } else it.error
                 )
             }
@@ -639,7 +915,7 @@ class AddBookViewModel(
             _state.update { it.copy(saving = true, error = null) }
             val now = System.currentTimeMillis()
             val autoSU = if (form.seriesName.isBlank() || form.seriesIndex == null || form.universeName.isBlank()) {
-                com.gideon.buecherwelt.domain.analysis.SeriesUniverseDetector.detect(
+                SeriesUniverseDetector.detect(
                     title = form.title,
                     subtitle = form.subtitle,
                     author = form.author,

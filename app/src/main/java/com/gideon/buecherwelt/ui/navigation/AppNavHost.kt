@@ -1,10 +1,20 @@
 package com.gideon.buecherwelt.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -17,7 +27,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -30,12 +43,12 @@ import com.gideon.buecherwelt.ui.screens.add.AddBookScreen
 import com.gideon.buecherwelt.ui.screens.detail.BookDetailScreen
 import com.gideon.buecherwelt.ui.screens.discover.DiscoverScreen
 import com.gideon.buecherwelt.ui.screens.import.ImportScreen
-import com.gideon.buecherwelt.ui.screens.tropes.TropeManagerScreen
 import com.gideon.buecherwelt.ui.screens.library.LibraryScreen
 import com.gideon.buecherwelt.ui.screens.scanner.BarcodeScannerScreen
 import com.gideon.buecherwelt.ui.screens.scanner.CoverScannerScreen
 import com.gideon.buecherwelt.ui.screens.settings.SettingsScreen
 import com.gideon.buecherwelt.ui.screens.stats.StatsScreen
+import com.gideon.buecherwelt.ui.screens.tropes.TropeManagerScreen
 
 sealed class Screen(val route: String) {
     data object Library : Screen("library")
@@ -55,6 +68,13 @@ sealed class Screen(val route: String) {
     data object Import : Screen("import")
 }
 
+private data class BottomNavTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
 @Composable
 fun AppNavHost(
     container: AppContainer,
@@ -62,18 +82,43 @@ fun AppNavHost(
 ) {
     val scannedIsbn = remember { mutableStateOf<String?>(null) }
     val coverImagePath = remember { mutableStateOf<String?>(null) }
-    val mainRoutes = listOf(
-        Screen.Library.route,
-        Screen.Discover.route,
-        Screen.Stats.route,
-        Screen.Settings.route
-    )
+    val bottomTabs = remember {
+        listOf(
+            BottomNavTab(
+                route = Screen.Library.route,
+                label = "Bibliothek",
+                selectedIcon = Icons.Filled.AutoStories,
+                unselectedIcon = Icons.Outlined.AutoStories
+            ),
+            BottomNavTab(
+                route = Screen.Discover.route,
+                label = "Entdecken",
+                selectedIcon = Icons.Filled.Explore,
+                unselectedIcon = Icons.Outlined.Explore
+            ),
+            BottomNavTab(
+                route = Screen.Stats.route,
+                label = "Statistik",
+                selectedIcon = Icons.Filled.BarChart,
+                unselectedIcon = Icons.Outlined.BarChart
+            ),
+            BottomNavTab(
+                route = Screen.Settings.route,
+                label = "Einstellungen",
+                selectedIcon = Icons.Filled.Settings,
+                unselectedIcon = Icons.Outlined.Settings
+            )
+        )
+    }
+    val mainRoutes = remember(bottomTabs) { bottomTabs.map { it.route } }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val navItemColors = NavigationBarItemDefaults.colors(
         indicatorColor = MaterialTheme.colorScheme.primaryContainer,
         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     fun navigateToMain(route: String) {
@@ -87,37 +132,42 @@ fun AppNavHost(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (currentRoute in mainRoutes) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = currentRoute == Screen.Library.route,
-                        onClick = { navigateToMain(Screen.Library.route) },
-                        icon = { Icon(Icons.Default.Book, contentDescription = null) },
-                        label = { Text("Bibliothek") },
-                        colors = navItemColors
+                Column {
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                     )
-                    NavigationBarItem(
-                        selected = currentRoute == Screen.Discover.route,
-                        onClick = { navigateToMain(Screen.Discover.route) },
-                        icon = { Icon(Icons.Default.Explore, contentDescription = null) },
-                        label = { Text("Entdecken") },
-                        colors = navItemColors
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Screen.Stats.route,
-                        onClick = { navigateToMain(Screen.Stats.route) },
-                        icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-                        label = { Text("Statistik") },
-                        colors = navItemColors
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Screen.Settings.route,
-                        onClick = { navigateToMain(Screen.Settings.route) },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text("Einstellungen") },
-                        colors = navItemColors
-                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        bottomTabs.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToMain(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = navItemColors
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -125,6 +175,8 @@ fun AppNavHost(
         NavHost(
             navController = navController,
             startDestination = Screen.Library.route,
+            enterTransition = { fadeIn(animationSpec = tween(200)) },
+            exitTransition = { fadeOut(animationSpec = tween(160)) },
             modifier = Modifier.padding(padding)
         ) {
             composable(Screen.Library.route) {

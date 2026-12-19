@@ -2,7 +2,11 @@ package com.gideon.buecherwelt.domain.recommendation
 
 import com.gideon.buecherwelt.data.network.BookMetadata
 import com.gideon.buecherwelt.data.network.BookMetadataFetcher
+import com.gideon.buecherwelt.data.network.GenreNormalizer
+import com.gideon.buecherwelt.data.network.MetadataFusion
 import com.gideon.buecherwelt.domain.analysis.ReadingProfile
+import com.gideon.buecherwelt.domain.analysis.SmartLibraryEngine
+import com.gideon.buecherwelt.domain.llm.BookAttributeInference
 import com.gideon.buecherwelt.domain.model.Book
 
 data class ScoredCandidate(
@@ -15,21 +19,34 @@ class RecommendationEngine(
     private val fetcher: BookMetadataFetcher
 ) {
 
+    private val spamKeywords = listOf(
+        "summary of", "study guide", "workbook", "trivia", "analysis of",
+        "lektürehilfe", "zusammenfassung", "coloring book", "malbuch", "notizbuch"
+    )
+
     suspend fun candidatesForProfile(
         profile: ReadingProfile,
         excludeKeys: Set<String>,
         limit: Int = 24
     ): List<ScoredCandidate> {
         val queries = buildList {
-            profile.topGenres.take(3).forEach { add("subject:${it.first}") }
-            profile.topAuthors.take(3).forEach { add("inauthor:${it.first}") }
-            profile.topTropes.take(4).forEach { add("\"${it.first}\"") }
+            profile.topGenres.take(3).forEach { (g, _) ->
+                add("subject:${mapGenreToQueryTerm(g)}")
+            }
+            profile.topAuthors.take(3).forEach { (a, _) ->
+                if (a.isNotBlank()) add("inauthor:\"$a\"")
+            }
+            profile.topTropes.take(4).forEach { (t, _) ->
+                if (t.isNotBlank()) add("\"$t\"")
+            }
             if (isEmpty()) add("subject:Fiction")
-        }
+        }.distinct()
+
         val seen = mutableSetOf<String>()
         val out = mutableListOf<ScoredCandidate>()
         for (query in queries) {
             for (metadata in fetcher.search(query, 10)) {
+                if (isSpamCandidate(metadata)) continue
                 val key = keyOf(metadata)
                 if (key in excludeKeys || !seen.add(key)) continue
                 val (score, reasons) = scoreAgainstProfile(metadata, profile)
@@ -45,15 +62,18 @@ class RecommendationEngine(
         limit: Int = 12
     ): List<ScoredCandidate> {
         val queries = buildList {
-            if (book.author.isNotBlank()) add("inauthor:${book.author}")
-            if (book.genre.isNotBlank()) add("subject:${book.genre}")
+            if (book.seriesName.isNotBlank()) add("\"${book.seriesName}\" ${book.author}".trim())
+            if (book.author.isNotBlank()) add("inauthor:\"${book.author}\"")
+            if (book.genre.isNotBlank()) add("subject:${mapGenreToQueryTerm(book.genre)}")
             book.tropes.take(3).forEach { add("\"${it.name}\"") }
-            if (book.title.isNotBlank()) add("intitle:${book.title}")
-        }
+            if (book.title.isNotBlank()) add("intitle:\"${BookMetadataFetcher.stripSeriesFromTitle(book.title)}\"")
+        }.distinct()
+
         val seen = mutableSetOf<String>()
         val out = mutableListOf<ScoredCandidate>()
         for (query in queries) {
             for (metadata in fetcher.search(query, 10)) {
+                if (isSpamCandidate(metadata)) continue
                 val key = keyOf(metadata)
                 if (key in excludeKeys || !seen.add(key)) continue
                 val (score, reasons) = scoreAgainstBook(metadata, book)
@@ -63,35 +83,72 @@ class RecommendationEngine(
         return out.sortedByDescending { it.score }.take(limit)
     }
 
-    private fun scoreAgainstProfile(metadata: BookMetadata, profile: ReadingProfile): Pair<Int, List<String>> {
+    /**
+     * Sucht gezielt nach fehlenden Bänden in laufenden Buchreihen (Lücken-Erkennung -> konkrete Vorschläge).
+     */
+    suspend fun missingSeriesVolumeCandidates(
+        books: List<Book>,
+        excludeKeys: Set<String>,
+        limit: Int = 6
+    ): List<ScoredCandidate> {
+        val gaps = SmartLibraryEngine.analyzeSeriesProgress(books)
+            .filter { it.missingIndices.isNotEmpty() }
+            .take(4)
+        if (gaps.isEmpty()) return emptyList()
+
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<ScoredCandidate>()
+        for (sp in gaps) {
+            for (missingIdx in sp.missingIndices.take(2)) {
+                if (out.size >= limit) break
+                val q = "${sp.seriesName} Band $missingIdx ${sp.author}".trim()
+                val hit = fetcher.search(q, 5).firstOrNull { cand ->
+                    !isSpamCandidate(cand) && keyOf(cand) !in excludeKeys && seen.add(keyOf(cand))
+                }
+                if (hit != null) {
+                    out += ScoredCandidate(
+                        metadata = hit,
+                        score = 95,
+                        reasons = listOf("Fehlender Band $missingIdx deiner Reihe „${sp.seriesName}“")
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    internal fun scoreAgainstProfile(metadata: BookMetadata, profile: ReadingProfile): Pair<Int, List<String>> {
         var score = 0
         val reasons = mutableListOf<String>()
-        val categories = metadata.categories.map { it.lowercase() }
-        val descLower = metadata.description.take(1200).lowercase()
-        val inferred = com.gideon.buecherwelt.domain.analysis.ReadingStatsCalculator.inferBookIntelligence(
+        val normalized = GenreNormalizer.normalize(metadata.categories, metadata.subjects, "${metadata.title} ${metadata.description}")
+        val categories = (metadata.categories + normalized.allGenres).map { it.lowercase() }.distinct()
+        val descLower = metadata.description.take(1500).lowercase()
+        val inferred = BookAttributeInference.analyze(
             title = metadata.title,
-            description = metadata.description.take(1200),
+            subtitle = metadata.subtitle,
+            author = metadata.author,
+            description = metadata.description.take(1500),
             categories = metadata.categories,
-            catalog = emptyList()
+            subjects = metadata.subjects
         )
         val inferredGenresLower = inferred.genres.map { it.lowercase() }
         val inferredTropesLower = inferred.tropes.map { it.lowercase() }
 
-        profile.topAuthors.forEach { (author, _) ->
+        profile.topAuthors.forEachIndexed { idx, (author, _) ->
             if (author.equals(metadata.author, ignoreCase = true) ||
                 metadata.author.contains(author, ignoreCase = true)
             ) {
-                score += 4
+                score += if (idx == 0) 6 else 4
                 reasons.add("Autor:in aus deinen Favoriten: $author")
             }
         }
-        profile.topGenres.forEach { (genre, _) ->
+        profile.topGenres.forEachIndexed { idx, (genre, _) ->
             val gLower = genre.lowercase()
-            if (categories.any { it.contains(gLower) } ||
+            if (categories.any { it.contains(gLower) || gLower.contains(it) } ||
                 inferredGenresLower.any { it.contains(gLower) || gLower.contains(it) } ||
                 genre.equals(metadata.genreHint(), ignoreCase = true)
             ) {
-                score += 3
+                score += if (idx == 0) 4 else 3
                 reasons.add("Genre passt zu deinen Top-Genres: $genre")
             }
         }
@@ -103,7 +160,7 @@ class RecommendationEngine(
                 descLower.contains(tLower)
         }
         if (matchedTropes.isNotEmpty()) {
-            score += (matchedTropes.size * 2).coerceAtMost(6)
+            score += (matchedTropes.size * 2).coerceAtMost(8)
             reasons.add("Passt zu deinen Top-Tropes: ${matchedTropes.take(2).joinToString(", ")}")
         }
         profile.topPublishers.forEach { (publisher, _) ->
@@ -114,14 +171,21 @@ class RecommendationEngine(
         }
         if (profile.avgSpice != null && inferred.spice != null && inferred.spice > 0) {
             val diff = kotlin.math.abs(profile.avgSpice - inferred.spice)
-            if (diff <= 1.0) score += 1
-            else if (diff >= 2.8) score -= 1
+            if (diff <= 1.0) score += 2
+            else if (diff >= 2.8) score -= 2
         }
+        // Qualitäts-Bonus für vollständige, deutschsprachige Katalogtreffer
+        if (!metadata.coverUrl.isNullOrBlank()) score += 1
+        if (MetadataFusion.isLikelyGerman(metadata.description) || metadata.language.equals("de", ignoreCase = true)) {
+            score += 2
+        }
+
+        // Negative Präferenzen (Abbrüche & 1–2★)
         profile.dislikedAuthors.forEach { (author, _) ->
             if (author.equals(metadata.author, ignoreCase = true) ||
                 metadata.author.contains(author, ignoreCase = true)
             ) {
-                score -= 4
+                score -= 5
             }
         }
         profile.dislikedGenres.forEach { (genre, _) ->
@@ -130,7 +194,7 @@ class RecommendationEngine(
                 inferredGenresLower.any { it.contains(gLower) } ||
                 genre.equals(metadata.genreHint(), ignoreCase = true)
             ) {
-                score -= 2
+                score -= 3
             }
         }
         val dislikedOverlap = profile.dislikedTropes.count { (trope, _) ->
@@ -144,19 +208,30 @@ class RecommendationEngine(
         return score to reasons.distinct()
     }
 
-    private fun scoreAgainstBook(metadata: BookMetadata, book: Book): Pair<Int, List<String>> {
+    internal fun scoreAgainstBook(metadata: BookMetadata, book: Book): Pair<Int, List<String>> {
         var score = 0
         val reasons = mutableListOf<String>()
-        val descLower = metadata.description.take(1200).lowercase()
-        val inferred = com.gideon.buecherwelt.domain.analysis.ReadingStatsCalculator.inferBookIntelligence(
+        val descLower = metadata.description.take(1500).lowercase()
+        val inferred = BookAttributeInference.analyze(
             title = metadata.title,
-            description = metadata.description.take(1200),
+            subtitle = metadata.subtitle,
+            author = metadata.author,
+            description = metadata.description.take(1500),
             categories = metadata.categories,
-            catalog = emptyList()
+            subjects = metadata.subjects
         )
         val inferredGenresLower = inferred.genres.map { it.lowercase() }
         val inferredTropesLower = inferred.tropes.map { it.lowercase() }
 
+        if (book.seriesName.isNotBlank() && (
+                metadata.seriesNameHint.equals(book.seriesName, ignoreCase = true) ||
+                    metadata.title.contains(book.seriesName, ignoreCase = true) ||
+                    metadata.seriesHints.any { it.contains(book.seriesName, ignoreCase = true) }
+                )
+        ) {
+            score += 6
+            reasons.add("Gleiche Buchreihe: ${book.seriesName}")
+        }
         if (book.author.isNotBlank() && metadata.author.contains(book.author, ignoreCase = true)) {
             score += 4
             reasons.add("Gleiche Autor:in: ${book.author}")
@@ -164,7 +239,9 @@ class RecommendationEngine(
         val categories = metadata.categories.map { it.lowercase() }
         if (book.genre.isNotBlank()) {
             val gLower = book.genre.lowercase()
-            if (categories.any { it.contains(gLower) } || inferredGenresLower.any { it.contains(gLower) }) {
+            if (categories.any { it.contains(gLower) || gLower.contains(it) } ||
+                inferredGenresLower.any { it.contains(gLower) || gLower.contains(it) }
+            ) {
                 score += 3
                 reasons.add("Genre: ${book.genre}")
             }
@@ -189,7 +266,23 @@ class RecommendationEngine(
         ) {
             score += 1
         }
+        if (!metadata.coverUrl.isNullOrBlank()) score += 1
         return score to reasons.distinct()
+    }
+
+    private fun isSpamCandidate(metadata: BookMetadata): Boolean {
+        val l = metadata.title.lowercase()
+        return metadata.title.isBlank() || spamKeywords.any { l.contains(it) }
+    }
+
+    private fun mapGenreToQueryTerm(genre: String): String = when (genre.trim().lowercase()) {
+        "krimi & thriller" -> "Thriller"
+        "historischer roman" -> "Historical Fiction"
+        "biografie & memoiren" -> "Biography"
+        "gegenwartsliteratur" -> "Fiction"
+        "jugendbuch" -> "Young Adult"
+        "romantasy" -> "Fantasy Romance"
+        else -> genre.trim()
     }
 
     private fun applyDiversity(candidates: List<ScoredCandidate>, limit: Int): List<ScoredCandidate> {

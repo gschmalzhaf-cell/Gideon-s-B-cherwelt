@@ -1,6 +1,8 @@
 package com.gideon.buecherwelt.ui.screens.add
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -62,10 +66,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.gideon.buecherwelt.R
 import com.gideon.buecherwelt.data.network.CoverCache
 import kotlinx.coroutines.launch
 import java.io.File
@@ -82,6 +91,7 @@ import com.gideon.buecherwelt.ui.components.StarRating
 import com.gideon.buecherwelt.ui.components.SuggestionChips
 import com.gideon.buecherwelt.ui.components.TropePicker
 import com.gideon.buecherwelt.ui.navigation.Screen
+import com.gideon.buecherwelt.ui.theme.PlayfairDisplay
 import com.gideon.buecherwelt.ui.viewModelFactory
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -103,7 +113,8 @@ fun AddBookScreen(
                 settingsRepository = container.settingsRepository,
                 llmService = container.llmService,
                 coverIdentifier = container.coverIdentifier,
-                editBookId = editBookId
+                editBookId = editBookId,
+                webBookResearch = container.webBookResearch
             )
         }
     )
@@ -248,22 +259,48 @@ fun AddBookScreen(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = state.statusInfo!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = viewModel::dismissStatusInfo,
-                            modifier = Modifier.size(22.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Schließen", modifier = Modifier.size(16.dp))
+                            Text(
+                                text = state.statusInfo!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = viewModel::dismissStatusInfo,
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Schließen", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (state.researchSources.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                state.researchSources.forEach { src ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    ) {
+                                        Text(
+                                            text = src,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -545,40 +582,94 @@ fun AddBookScreen(
             AppTextField(value = title, onValueChange = { title = it }, label = { Text("Titel *") }, modifier = Modifier.fillMaxWidth())
             AppTextField(value = subtitle, onValueChange = { subtitle = it }, label = { Text("Untertitel") }, modifier = Modifier.fillMaxWidth())
             AppTextField(value = author, onValueChange = { author = it }, label = { Text("Autor:in") }, modifier = Modifier.fillMaxWidth())
-            if (state.llmConfigured && (title.isNotBlank() || isbn.isNotBlank())) {
-                OutlinedButton(
-                    onClick = {
-                        viewModel.completeWithAi(
-                            identifier = formInit?.isbn ?: isbn,
-                            title = title,
-                            subtitle = subtitle,
-                            author = author,
-                            publisher = publisher,
-                            publishedYear = yearText.trim().toIntOrNull(),
-                            pageCount = pageCountText.trim().toIntOrNull(),
-                            language = language,
-                            description = description,
-                            genre = genre,
-                            subgenre = subgenre,
-                            seriesName = seriesName,
-                            seriesIndex = seriesIndexText.trim().toIntOrNull(),
-                            universeName = universeName,
-                            spice = spice,
-                            selectedTropes = selectedTropes,
-                            coverUrl = coverUrl,
-                            coverPath = coverPath
-                        )
-                    },
-                    enabled = !state.aiCompletionLoading && !state.loading,
-                    modifier = Modifier.fillMaxWidth()
+            if (title.isNotBlank() || isbn.isNotBlank()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.42f))
                 ) {
-                    if (state.aiCompletionLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.nb3_ai_research_spark),
+                                contentDescription = "Buch-Recherche",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Weitere Buchpunkte recherchieren",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = PlayfairDisplay,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (state.llmConfigured) {
+                                        "Ergänzt fehlende Felder via DNB, Open Library, Apple Books, Wikidata & KI."
+                                    } else {
+                                        "Ergänzt fehlende Felder via DNB, Google Books, Open Library, Apple Books & Wikidata."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.deepResearchCurrentForm(
+                                    identifier = formInit?.isbn ?: isbn,
+                                    title = title,
+                                    subtitle = subtitle,
+                                    author = author,
+                                    publisher = publisher,
+                                    publishedYear = yearText.trim().toIntOrNull(),
+                                    pageCount = pageCountText.trim().toIntOrNull(),
+                                    language = language,
+                                    description = description,
+                                    genre = genre,
+                                    subgenre = subgenre,
+                                    seriesName = seriesName,
+                                    seriesIndex = seriesIndexText.trim().toIntOrNull(),
+                                    universeName = universeName,
+                                    spice = spice,
+                                    selectedTropes = selectedTropes,
+                                    coverUrl = coverUrl,
+                                    coverPath = coverPath
+                                )
+                            },
+                            enabled = !state.aiCompletionLoading && !state.loading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (state.aiCompletionLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Default.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (state.aiCompletionLoading) "Recherchiere weitere Punkte…"
+                                else "Fehlende Details, Reihe, Tropes & Cover recherchieren"
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text("Fehlende Buchdetails & Cover mit KI vervollständigen")
                 }
             }
             AppTextField(value = publisher, onValueChange = { publisher = it }, label = { Text("Verlag") }, modifier = Modifier.fillMaxWidth())

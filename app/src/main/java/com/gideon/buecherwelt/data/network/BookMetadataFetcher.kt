@@ -1,14 +1,17 @@
 package com.gideon.buecherwelt.data.network
 
-import android.util.Xml
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
 import retrofit2.HttpException
 import java.io.IOException
-import java.io.StringReader
 
 sealed interface SearchListResult {
     data class Success(val items: List<BookMetadata>) : SearchListResult
@@ -22,6 +25,12 @@ class BookMetadataFetcher(
     private val openLibraryApi: OpenLibraryApi,
     private val okHttpClient: OkHttpClient
 ) {
+    private val dnbClient = DnbCatalogClient(okHttpClient)
+    private val wikidataClient = WikidataWikipediaClient(okHttpClient)
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
     suspend fun fetchByIdentifier(raw: String): FetchResult = withContext(Dispatchers.IO) {
         val trimmed = raw.trim()
@@ -56,6 +65,170 @@ class BookMetadataFetcher(
         } catch (e: Exception) {
             FetchResult.Error(e.message ?: "Unbekannter Fehler bei der Abfrage.")
         }
+    }
+
+    /**
+     * Multi-Source-Tiefenrecherche für ein Buch (ISBN + Titel/Autor):
+     * Fragt DNB (MARC21 + Inhaltstext), Google Books, Open Library (Edition + Work),
+     * Apple Books (DE/US), Goodreads sowie Wikidata & Wikipedia (DE/EN) parallel ab und
+     * verschmilzt alle kompatiblen Treffer intelligent über [MetadataFusion].
+     */
+    suspend fun deepResearch(
+        isbn: String? = null,
+        title: String = "",
+        author: String = "",
+        onPhase: (String) -> Unit = {}
+    ): BookMetadata? = withContext(Dispatchers.IO) {
+        val cleanIsbn = isbn?.let { normalizeIsbn(it) }
+        val cleanTitle = title.trim()
+        val cleanAuthor = author.trim()
+        val baseTitle = stripSeriesFromTitle(cleanTitle)
+        val primaryAuthor = cleanAuthor.substringBefore(",").substringBefore("&").trim()
+
+        if (cleanIsbn == null && cleanTitle.isBlank()) return@withContext null
+
+        onPhase("Durchsuche DNB, Google Books, Open Library, Apple Books & Wikidata…")
+
+        val collected = mutableListOf<BookMetadata>()
+
+        // Phase 1: Alle primären Quellen parallel abfragen
+        coroutineScope {
+            val isbnDeferred = if (cleanIsbn != null) {
+                async {
+                    try {
+                        fetchIsbnMetadata(cleanIsbn, deep = true)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            } else null
+
+            val dnbTitleDeferred = if (baseTitle.isNotBlank()) {
+                async {
+                    try {
+                        dnbClient.searchByTitleAuthor(baseTitle, primaryAuthor, maxRecords = 4, fetchBlurbForFirst = true)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
+            val gbTitleDeferred = if (baseTitle.isNotBlank()) {
+                async {
+                    try {
+                        val q = buildString {
+                            append("intitle:\"$baseTitle\"")
+                            if (primaryAuthor.isNotBlank()) append(" inauthor:\"$primaryAuthor\"")
+                        }
+                        val precise = googleBooksApi.search(q, 8).items
+                            .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
+                        if (precise.size >= 2) {
+                            precise
+                        } else {
+                            val broadQ = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
+                            val broad = googleBooksApi.search(broadQ, 8).items
+                                .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
+                            precise + broad
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
+            val olTitleDeferred = if (baseTitle.isNotBlank()) {
+                async {
+                    try {
+                        val docs = openLibraryApi.searchByTitleAuthor(
+                            title = baseTitle,
+                            author = primaryAuthor.ifBlank { null },
+                            limit = 6
+                        ).docs
+                        docs.mapIndexed { idx, doc ->
+                            val baseMeta = doc.toMetadata()
+                            val wid = doc.workId
+                            // Work-Lookup für den besten Treffer nachladen (Beschreibung, Subjects, Erstjahr)
+                            if (idx == 0 && wid != null) {
+                                enrichWithOlWork(baseMeta, wid)
+                            } else {
+                                baseMeta
+                            }
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
+            val appleDeferred = if (baseTitle.isNotBlank()) {
+                async {
+                    try {
+                        val q = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
+                        fetchItunesBooks(q, limit = 6)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
+            val wikidataDeferred = if (baseTitle.isNotBlank()) {
+                async {
+                    try {
+                        wikidataClient.research(baseTitle, primaryAuthor, cleanIsbn)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            } else null
+
+            val goodreadsDeferred = if (baseTitle.isNotBlank()) {
+                async {
+                    try {
+                        val q = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
+                        fetchGoodreadsBooks(q).take(4)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
+            isbnDeferred?.await()?.let { collected += it }
+            dnbTitleDeferred?.await()?.let { collected += it }
+            gbTitleDeferred?.await()?.let { collected += it }
+            olTitleDeferred?.await()?.let { collected += it }
+            appleDeferred?.await()?.let { collected += it }
+            wikidataDeferred?.await()?.let { collected += it }
+            goodreadsDeferred?.await()?.let { collected += it }
+        }
+
+        // Phase 2: Wenn wir nur eine ISBN hatten und jetzt Titel/Autor kennen -> Wikidata + DNB/Apple-Titel-Boost
+        val interim = MetadataFusion.fuse(
+            candidates = collected,
+            targetTitle = cleanTitle,
+            targetAuthor = cleanAuthor,
+            targetIsbn = cleanIsbn
+        ) ?: return@withContext null
+
+        if (cleanTitle.isBlank() && interim.title.isNotBlank() &&
+            ("Wikidata" !in interim.sources || interim.description.length < 80 || interim.seriesNameHint.isBlank())
+        ) {
+            onPhase("Vertiefe über Wikidata & Wikipedia…")
+            val wikiExtra = try {
+                wikidataClient.research(stripSeriesFromTitle(interim.title), interim.author, interim.isbn)
+            } catch (_: Exception) {
+                null
+            }
+            if (wikiExtra != null) {
+                collected += wikiExtra
+            }
+        }
+
+        MetadataFusion.fuse(
+            candidates = collected,
+            targetTitle = cleanTitle.ifBlank { interim.title },
+            targetAuthor = cleanAuthor.ifBlank { interim.author },
+            targetIsbn = cleanIsbn ?: interim.isbn
+        )
     }
 
     private fun isShortAmazonUrl(raw: String): Boolean {
@@ -103,7 +276,7 @@ class BookMetadataFetcher(
 
     suspend fun fetchByIsbn(rawIsbn: String): FetchResult = fetchByIdentifier(rawIsbn)
 
-    private suspend fun fetchIsbnMetadata(isbn: String): BookMetadata? {
+    private suspend fun fetchIsbnMetadata(isbn: String, deep: Boolean = false): BookMetadata? {
         val variants = isbnVariants(isbn)
         var anyNetworkSuccess = false
         var hadIoError = false
@@ -124,158 +297,142 @@ class BookMetadataFetcher(
             }
         }
 
-        var gb: GbVolumeInfo? = null
-        var ol: OlBook? = null
-        var olAuthors: List<String> = emptyList()
-        var olSearch: BookMetadata? = null
-
-        for (v in variants) {
-            if (gb == null) {
-                gb = trySource { googleBooksApi.searchByIsbn("isbn:$v").items.firstOrNull()?.volumeInfo }
-            }
-            if (gb == null) {
-                gb = trySource {
-                    val items = googleBooksApi.search(v, 5).items
-                    items.firstOrNull { item ->
-                        item.volumeInfo?.industryIdentifiers.orEmpty().any { id ->
-                            normalizeIsbn(id.identifier.orEmpty()) in variants
-                        }
-                    }?.volumeInfo ?: items.firstOrNull()?.volumeInfo
+        // Alle Hauptkataloge PARALLEL abfragen (nicht nach dem ersten Teil-Treffer abbrechen!)
+        val candidates = mutableListOf<BookMetadata>()
+        coroutineScope {
+            val gbDef = async {
+                for (v in variants) {
+                    val direct = trySource { googleBooksApi.searchByIsbn("isbn:$v").items.firstOrNull()?.volumeInfo }
+                    if (direct != null) return@async toMetadata(isbn, direct)
+                    val broad = trySource {
+                        val items = googleBooksApi.search(v, 5).items
+                        items.firstOrNull { item ->
+                            item.volumeInfo?.industryIdentifiers.orEmpty().any { id ->
+                                normalizeIsbn(id.identifier.orEmpty()) in variants
+                            }
+                        }?.volumeInfo ?: items.firstOrNull()?.volumeInfo
+                    }
+                    if (broad != null) return@async toMetadata(isbn, broad)
                 }
+                null
             }
-            if (ol == null) {
-                ol = trySource { openLibraryApi.getByIsbn(v) }
-                if (ol != null) {
-                    olAuthors = ol!!.authors.orEmpty().mapNotNull { ref ->
-                        ref.key?.substringAfterLast('/')?.let { key ->
-                            trySource { openLibraryApi.getAuthor(key)?.name }
+
+            val olDef = async {
+                var editionMeta: BookMetadata? = null
+                var searchMeta: BookMetadata? = null
+                for (v in variants) {
+                    if (editionMeta == null) {
+                        val ol = trySource { openLibraryApi.getByIsbn(v) }
+                        if (ol != null) {
+                            val authors = ol.authors.orEmpty().mapNotNull { ref ->
+                                ref.key?.substringAfterLast('/')?.let { key ->
+                                    trySource { openLibraryApi.getAuthor(key)?.name }
+                                }
+                            }
+                            val base = merge(isbn = isbn, gb = null, ol = ol, olAuthors = authors)
+                            editionMeta = ol.primaryWorkId?.let { workId ->
+                                enrichWithOlWork(base, workId)
+                            } ?: base
                         }
                     }
+                    if (searchMeta == null) {
+                        val doc = trySource { openLibraryApi.search("isbn:$v", 5) }?.docs?.firstOrNull()
+                        if (doc != null && !doc.title.isNullOrBlank()) {
+                            val m = doc.toMetadata()
+                            val wid = doc.workId
+                            searchMeta = if (editionMeta == null && wid != null) {
+                                enrichWithOlWork(m, wid)
+                            } else m
+                        }
+                    }
+                    if (editionMeta != null) break
                 }
+                listOfNotNull(editionMeta, searchMeta)
             }
-            if (olSearch == null) {
-                val doc = trySource { openLibraryApi.search("isbn:$v", 5) }?.docs?.firstOrNull()
-                if (doc != null && !doc.title.isNullOrBlank()) olSearch = doc.toMetadata()
-            }
-            if (gb != null && (ol != null || olSearch != null)) break
-        }
 
-        var metadata = merge(isbn = isbn, gb = gb, ol = ol, olAuthors = olAuthors)
-        if (olSearch != null) {
-            val s = olSearch!!
-            metadata = metadata.copy(
-                title = metadata.title.ifBlank { s.title },
-                subtitle = metadata.subtitle.ifBlank { s.subtitle },
-                author = metadata.author.ifBlank { s.author },
-                publisher = metadata.publisher.ifBlank { s.publisher },
-                publishedYear = metadata.publishedYear ?: s.publishedYear,
-                categories = metadata.categories.ifEmpty { s.categories },
-                coverUrl = metadata.coverUrl ?: s.coverUrl,
-                pageCount = metadata.pageCount ?: s.pageCount,
-                language = metadata.language.ifBlank { s.language },
-                seriesHints = (metadata.seriesHints + s.seriesHints).distinct()
-            )
-        }
-
-        // Fallback 1: Deutsche Nationalbibliothek (DNB) – ideal für deutsche Bücher
-        if (metadata.title.isBlank()) {
-            for (v in variants) {
-                val dnb = trySource { fetchDnbRaw(v) }
-                if (dnb != null && dnb.title.isNotBlank()) {
-                    metadata = metadata.copy(
-                        title = dnb.title,
-                        subtitle = metadata.subtitle.ifBlank { dnb.subtitle },
-                        author = metadata.author.ifBlank { dnb.author },
-                        publisher = metadata.publisher.ifBlank { dnb.publisher },
-                        publishedYear = metadata.publishedYear ?: dnb.publishedYear,
-                        categories = metadata.categories.ifEmpty { dnb.categories },
-                        description = metadata.description.ifBlank { dnb.description }
-                    )
-                    break
+            val dnbDef = async {
+                for (v in variants) {
+                    val dnb = trySource { dnbClient.fetchByIsbn(v, fetchBlurbLink = true) }
+                    if (dnb != null && dnb.title.isNotBlank()) return@async dnb
                 }
+                null
             }
-        }
 
-        // Fallback 2: Apple Books (iTunes Lookup API nach ISBN)
-        if (metadata.title.isBlank()) {
-            for (v in variants) {
-                val apple = trySource { fetchItunesByIsbnRaw(v) }
-                if (apple != null && apple.title.isNotBlank()) {
-                    metadata = metadata.copy(
-                        title = apple.title,
-                        subtitle = metadata.subtitle.ifBlank { apple.subtitle },
-                        author = metadata.author.ifBlank { apple.author },
-                        publisher = metadata.publisher.ifBlank { apple.publisher },
-                        publishedYear = metadata.publishedYear ?: apple.publishedYear,
-                        description = metadata.description.ifBlank { apple.description },
-                        categories = metadata.categories.ifEmpty { apple.categories },
-                        coverUrl = metadata.coverUrl ?: apple.coverUrl,
-                        language = metadata.language.ifBlank { apple.language }
-                    )
-                    break
+            val appleDef = async {
+                for (v in variants) {
+                    val apple = trySource { fetchItunesByIsbnRaw(v) }
+                    if (apple != null && apple.title.isNotBlank()) return@async apple
                 }
+                null
             }
+
+            gbDef.await()?.let { candidates += it }
+            candidates += olDef.await()
+            dnbDef.await()?.let { candidates += it }
+            appleDef.await()?.let { candidates += it }
         }
 
-        // Fallback 3: Goodreads Autocomplete (große Abdeckung für Indie-, Romance- & Neuerscheinungen)
-        if (metadata.title.isBlank()) {
+        // Fallbacks, wenn keiner der 4 Hauptkataloge einen Treffer lieferte
+        if (candidates.none { it.title.isNotBlank() }) {
             for (v in variants) {
                 val gr = trySource { fetchGoodreadsBooksRaw(v).firstOrNull() }
                 if (gr != null && gr.title.isNotBlank()) {
-                    metadata = metadata.copy(
-                        title = gr.title,
-                        author = metadata.author.ifBlank { gr.author },
-                        coverUrl = metadata.coverUrl ?: gr.coverUrl,
-                        pageCount = metadata.pageCount ?: gr.pageCount
-                    )
+                    candidates += gr.copy(isbn = isbn)
                     break
                 }
             }
         }
-
-        // Fallback 4: Öffentliche Amazon-Metadaten für ISBN-10 (entspricht Print-ASIN, strikt CAPTCHA-frei)
-        if (metadata.title.isBlank()) {
+        if (candidates.none { it.title.isNotBlank() }) {
             val isbn10 = variants.firstOrNull { it.length == 10 }
             if (isbn10 != null) {
                 val amz = trySource { fetchAmazonPublicMeta(isbn10) }
                 if (amz != null && amz.title.isNotBlank()) {
-                    metadata = metadata.copy(
-                        title = amz.title,
-                        author = metadata.author.ifBlank { amz.author },
-                        description = metadata.description.ifBlank { amz.description },
-                        coverUrl = metadata.coverUrl ?: amz.coverUrl
-                    )
+                    candidates += amz.copy(isbn = isbn)
                 }
             }
         }
 
-        // Nur dann NoNetwork melden, wenn wirklich KEINE einzige Quelle erreichbar war
-        if (metadata.title.isBlank() && hadIoError && !anyNetworkSuccess) {
+        if (candidates.none { it.title.isNotBlank() } && hadIoError && !anyNetworkSuccess) {
             throw NoNetworkException()
         }
 
-        // Wenn Titel gefunden wurde, aber Cover oder Klappentext fehlen: über Titel+Autor anreichern
-        if (metadata.title.isNotBlank() && (metadata.coverUrl.isNullOrBlank() || metadata.description.isBlank())) {
-            val enriched = try {
-                searchAndRankByTitleAuthor(metadata.title, metadata.author).firstOrNull()
-            } catch (_: Exception) {
-                null
-            }
-            if (enriched != null) {
-                metadata = metadata.copy(
-                    subtitle = metadata.subtitle.ifBlank { enriched.subtitle },
-                    author = metadata.author.ifBlank { enriched.author },
-                    publisher = metadata.publisher.ifBlank { enriched.publisher },
-                    publishedYear = metadata.publishedYear ?: enriched.publishedYear,
-                    description = metadata.description.ifBlank { enriched.description },
-                    categories = metadata.categories.ifEmpty { enriched.categories },
-                    coverUrl = metadata.coverUrl ?: enriched.coverUrl,
-                    pageCount = metadata.pageCount ?: enriched.pageCount,
-                    language = metadata.language.ifBlank { enriched.language },
-                    seriesHints = (metadata.seriesHints + enriched.seriesHints).distinct()
-                )
+        var metadata = MetadataFusion.fuse(
+            candidates = candidates,
+            targetIsbn = isbn
+        ) ?: return null
+
+        // Wenn Titel gefunden wurde, aber noch wichtige Punkte fehlen (Cover, deutscher Klappentext, Reihe/Genre):
+        // in Nicht-Deep-Aufrufen kurz über Titel/Autor + Wikidata nachschärfen
+        if (!deep && metadata.title.isNotBlank() &&
+            (metadata.coverUrl.isNullOrBlank() || metadata.description.length < 60 || metadata.categories.isEmpty())
+        ) {
+            coroutineScope {
+                val titleEnrichDef = async {
+                    try {
+                        searchAndRankByTitleAuthor(metadata.title, metadata.author, maxResults = 6).firstOrNull()
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val wikiDef = async {
+                    try {
+                        wikidataClient.research(stripSeriesFromTitle(metadata.title), metadata.author, isbn)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val extras = listOfNotNull(titleEnrichDef.await(), wikiDef.await())
+                if (extras.isNotEmpty()) {
+                    metadata = MetadataFusion.fuse(
+                        candidates = listOf(metadata) + extras,
+                        targetTitle = metadata.title,
+                        targetAuthor = metadata.author,
+                        targetIsbn = isbn
+                    ) ?: metadata
+                }
             }
         }
+
         if (metadata.coverUrl.isNullOrBlank() && metadata.title.isNotBlank()) {
             metadata = metadata.copy(
                 coverUrl = "https://covers.openlibrary.org/b/isbn/$isbn-L.jpg?default=false"
@@ -284,15 +441,28 @@ class BookMetadataFetcher(
         return metadata
     }
 
-    private fun fetchDnbRaw(isbn: String): BookMetadata? {
-        val cql = "isbn=$isbn"
-        val encoded = java.net.URLEncoder.encode(cql, "UTF-8").replace("+", "%20")
-        val url = "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve" +
-            "&query=$encoded&recordSchema=oai_dc&maximumRecords=5"
-        val body = okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (resp.isSuccessful) resp.body?.string() else null
-        } ?: return null
-        return parseDnbDc(body, isbn)
+    private suspend fun enrichWithOlWork(base: BookMetadata, workId: String): BookMetadata {
+        val work = try {
+            openLibraryApi.getWork(workId)
+        } catch (_: Exception) {
+            null
+        } ?: return base
+        val workDesc = work.descriptionText()
+        val workSubjects = work.allSubjects()
+        val firstYear = parseYear(work.firstPublishDate)
+        val mergedSubjects = (base.subjects + workSubjects).distinct().take(20)
+        val normalized = GenreNormalizer.normalize(
+            rawCategories = base.categories,
+            rawSubjects = mergedSubjects,
+            titleAndDescription = "${base.title} ${base.subtitle} ${base.description.ifBlank { workDesc }}"
+        )
+        return base.copy(
+            description = base.description.ifBlank { workDesc },
+            publishedYear = base.publishedYear ?: firstYear,
+            categories = normalized.allGenres.ifEmpty { base.categories },
+            subjects = mergedSubjects,
+            sources = (base.sources + "Open Library").distinct()
+        )
     }
 
     private fun fetchItunesByIsbnRaw(isbn: String): BookMetadata? {
@@ -318,88 +488,6 @@ class BookMetadataFetcher(
         return parseGoodreadsJson(body)
     }
 
-    private suspend fun fetchDnb(isbn: String): BookMetadata? =
-        fetchDnbQuery("isbn=$isbn", fallbackIsbn = isbn)
-
-    private suspend fun fetchDnbQuery(cql: String, fallbackIsbn: String? = null): BookMetadata? {
-        val encoded = java.net.URLEncoder.encode(cql, "UTF-8").replace("+", "%20")
-        val url = "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve" +
-            "&query=$encoded&recordSchema=oai_dc&maximumRecords=5"
-        val body = callApi {
-            okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
-            }
-        } ?: return null
-        return parseDnbDc(body, fallbackIsbn)
-    }
-
-    private fun parseDnbDc(xml: String, isbn: String?): BookMetadata? {
-        val parser = Xml.newPullParser()
-        parser.setInput(StringReader(xml))
-        var title = ""
-        var creator = ""
-        var publisher = ""
-        var date = ""
-        val subjects = mutableListOf<String>()
-        var tag = ""
-        var records = 0
-        val isbns = mutableListOf<String>()
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT && records <= 1) {
-            when (event) {
-                XmlPullParser.START_TAG -> {
-                    tag = parser.name.substringAfterLast(':')
-                    if (tag == "record") records++
-                }
-                XmlPullParser.END_TAG -> {
-                    tag = ""
-                }
-                XmlPullParser.TEXT -> {
-                    val text = parser.text?.trim().orEmpty()
-                    if (text.isNotEmpty() && tag.isNotEmpty()) {
-                        when (tag) {
-                            "title" -> if (title.isEmpty()) title = text
-                            "creator" -> if (creator.isEmpty()) creator = text
-                            "publisher" -> if (publisher.isEmpty()) publisher = text
-                            "date" -> if (date.isEmpty()) date = text
-                            "subject" -> if (subjects.size < 6) subjects += text
-                            "identifier" -> {
-                                val normalized = normalizeIsbn(text)
-                                if (normalized != null && normalized !in isbns) isbns += normalized
-                            }
-                        }
-                    }
-                }
-            }
-            event = parser.next()
-        }
-        if (title.isEmpty()) return null
-        val beforeSlash = title
-            .replace(Regex("^\\[[^\\]]*\\]\\s*;\\s*"), "")
-            .substringBefore(" / ")
-            .trim()
-        val cleanTitle = beforeSlash.substringBefore(" : ").trim()
-        val subtitle = if (" : " in beforeSlash) beforeSlash.substringAfter(" : ").trim() else ""
-        val cleanAuthor = creator
-            .replace(Regex("\\s*\\[[^\\]]*\\]$"), "")
-            .let { c -> if (", " in c) c.split(", ", limit = 2).let { (l, f) -> "$f $l" } else c }
-            .trim()
-        val cleanPublisher = publisher.substringAfterLast(": ").trim()
-        val year = Regex("\\d{4}").find(date)?.value?.toIntOrNull()
-        val categories = subjects
-            .map { s -> Regex("^[0-9A-Z]{1,3}\\s+(.*)$").find(s)?.groupValues?.get(1) ?: s }
-            .distinct()
-        return BookMetadata(
-            isbn = isbns.firstOrNull { it.length == 13 } ?: isbns.firstOrNull() ?: isbn,
-            title = cleanTitle,
-            subtitle = subtitle,
-            author = cleanAuthor,
-            publisher = cleanPublisher,
-            publishedYear = year,
-            categories = categories
-        )
-    }
-
     private suspend fun olSearchFirst(query: String): OlDoc? =
         callApi { openLibraryApi.search(query, 5) }?.docs?.firstOrNull()
 
@@ -423,7 +511,6 @@ class BookMetadataFetcher(
         }
 
         // 4. Google Books: nur Treffer, die die ASIN auch wirklich referenzieren
-        //    (Volltextsuche nach "B0…" liefert sonst beliebige Fehltreffer)
         val fromGb = callApi { googleBooksApi.search(asin, 10) }
             ?.items.orEmpty()
             .filter { item ->
@@ -506,7 +593,8 @@ class BookMetadataFetcher(
                 title = cleanTitle,
                 author = author,
                 description = description,
-                coverUrl = coverUrl
+                coverUrl = coverUrl,
+                sources = listOf("Amazon")
             )
         }
         return null
@@ -534,25 +622,26 @@ class BookMetadataFetcher(
     }
 
     private fun parseGoodreadsJson(body: String): List<BookMetadata> = try {
-        val arr = org.json.JSONArray(body)
+        val arr = json.parseToJsonElement(body).jsonArray
         buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val title = obj.optString("bookTitleBare").trim()
-                    .ifBlank { obj.optString("title").trim() }
+            for (el in arr) {
+                val obj = el.jsonObject
+                val title = obj["bookTitleBare"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    .ifBlank { obj["title"]?.jsonPrimitive?.content?.trim().orEmpty() }
                 if (title.isBlank()) continue
-                val author = obj.optJSONObject("author")?.optString("name")?.trim().orEmpty()
-                val rawImg = obj.optString("imageUrl").trim()
+                val author = obj["author"]?.jsonObject?.get("name")?.jsonPrimitive?.content?.trim().orEmpty()
+                val rawImg = obj["imageUrl"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val cover = rawImg
                     .takeIf { it.isNotBlank() && !it.contains("nophoto") }
                     ?.replace(Regex("\\._S[XY]\\d+_\\."), "._SX600_.")
-                val pages = obj.optInt("numPages", 0).takeIf { it > 0 }
+                val pages = obj["numPages"]?.jsonPrimitive?.content?.toIntOrNull()?.takeIf { it in 20..3000 }
                 add(
                     BookMetadata(
                         title = title,
                         author = author,
                         coverUrl = cover,
-                        pageCount = pages
+                        pageCount = pages,
+                        sources = listOf("Goodreads")
                     )
                 )
             }
@@ -572,7 +661,7 @@ class BookMetadataFetcher(
                 }
             } ?: continue
             result += parseItunesJson(body, country)
-            if (result.isNotEmpty()) break
+            if (result.size >= 3 && country == "de") break
         }
         return result
     }
@@ -580,42 +669,43 @@ class BookMetadataFetcher(
     private fun parseItunesJson(body: String, country: String): List<BookMetadata> {
         val result = mutableListOf<BookMetadata>()
         try {
-            val obj = org.json.JSONObject(body)
-            val arr = obj.optJSONArray("results") ?: return emptyList()
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val title = item.optString("trackName").trim()
+            val root = json.parseToJsonElement(body).jsonObject
+            val arr = root["results"]?.jsonArray ?: return emptyList()
+            for (el in arr) {
+                val item = el.jsonObject
+                val title = item["trackName"]?.jsonPrimitive?.content?.trim().orEmpty()
                 if (title.isBlank()) continue
-                val author = item.optString("artistName").trim()
-                val desc = item.optString("description")
+                val author = item["artistName"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val desc = item["description"]?.jsonPrimitive?.content.orEmpty()
                     .replace(Regex("<[^>]+>"), " ")
                     .replace(Regex("\\s+"), " ")
                     .trim()
-                val art = item.optString("artworkUrl100").trim()
-                    .ifBlank { item.optString("artworkUrl60").trim() }
+                val art = item["artworkUrl100"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    .ifBlank { item["artworkUrl60"]?.jsonPrimitive?.content?.trim().orEmpty() }
                     .replace("100x100bb", "600x600bb")
                     .replace("60x60bb", "600x600bb")
                     .ifBlank { null }
-                val year = parseYear(item.optString("releaseDate"))
-                val genresArr = item.optJSONArray("genres")
-                val cats = buildList {
-                    if (genresArr != null) {
-                        for (g in 0 until genresArr.length()) {
-                            val name = genresArr.optString(g).trim()
-                            if (name.isNotBlank() && !name.equals("Books", ignoreCase = true) && !name.equals("Bücher", ignoreCase = true)) {
-                                add(name)
-                            }
+                val year = parseYear(item["releaseDate"]?.jsonPrimitive?.content)
+                val genresArr = item["genres"]?.jsonArray
+                val rawCats = buildList {
+                    genresArr?.forEach { g ->
+                        val name = g.jsonPrimitive.content.trim()
+                        if (name.isNotBlank() && !name.equals("Books", ignoreCase = true) && !name.equals("Bücher", ignoreCase = true)) {
+                            add(name)
                         }
                     }
                 }.distinct().take(6)
+                val normalized = GenreNormalizer.normalize(rawCats, rawCats, "$title $desc")
                 result += BookMetadata(
                     title = title,
                     author = author,
                     publishedYear = year,
                     description = desc,
-                    categories = cats,
+                    categories = normalized.allGenres.ifEmpty { rawCats },
                     coverUrl = art,
-                    language = if (country == "de") "de" else "en"
+                    language = if (country == "de") "de" else "en",
+                    sources = listOf("Apple Books"),
+                    subjects = rawCats
                 )
             }
         } catch (_: Exception) {
@@ -639,47 +729,33 @@ class BookMetadataFetcher(
     }
 
     private fun parseAudnexJson(raw: String): BookMetadata? = try {
-        val obj = org.json.JSONObject(raw)
-        val title = obj.optString("title").trim()
+        val obj = json.parseToJsonElement(raw).jsonObject
+        val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
         if (title.isBlank()) return null
-        val subtitle = obj.optString("subtitle").trim()
-        val authorsArr = obj.optJSONArray("authors")
-        val authors = buildList {
-            if (authorsArr != null) {
-                for (i in 0 until authorsArr.length()) {
-                    val name = authorsArr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
-                    if (name.isNotBlank()) add(name)
-                }
-            }
+        val subtitle = obj["subtitle"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val authors = obj["authors"]?.jsonArray.orEmpty().mapNotNull {
+            it.jsonObject["name"]?.jsonPrimitive?.content?.trim()?.takeIf { n -> n.isNotBlank() }
         }.joinToString(", ")
-        val publisher = obj.optString("publisherName").trim()
-        val year = parseYear(obj.optString("releaseDate"))
-        val summary = obj.optString("summary")
+        val publisher = obj["publisherName"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val year = parseYear(obj["releaseDate"]?.jsonPrimitive?.content)
+        val summary = obj["summary"]?.jsonPrimitive?.content.orEmpty()
             .replace(Regex("<[^>]+>"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        val image = obj.optString("image").trim().ifBlank { null }
-        val language = obj.optString("language").trim()
-        val genresArr = obj.optJSONArray("genres")
-        val categories = buildList {
-            if (genresArr != null) {
-                for (i in 0 until genresArr.length()) {
-                    val name = genresArr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
-                    if (name.isNotBlank()) add(name)
-                }
-            }
+        val image = obj["image"]?.jsonPrimitive?.content?.trim()?.ifBlank { null }
+        val language = DnbCatalogClient.mapIsoLanguage(obj["language"]?.jsonPrimitive?.content.orEmpty())
+        val rawCats = obj["genres"]?.jsonArray.orEmpty().mapNotNull {
+            it.jsonObject["name"]?.jsonPrimitive?.content?.trim()?.takeIf { n -> n.isNotBlank() }
         }.distinct().take(6)
-        val seriesPrimary = obj.optJSONObject("seriesPrimary")
-        val seriesHints = buildList {
-            if (seriesPrimary != null) {
-                val sName = seriesPrimary.optString("name").trim()
-                val sPos = seriesPrimary.optString("position").trim()
-                if (sName.isNotBlank()) {
-                    add(if (sPos.isNotBlank()) "$sName #$sPos" else sName)
-                }
-            }
-        }
-        val isbn = normalizeIsbn(obj.optString("isbn"))
+        val seriesPrimary = obj["seriesPrimary"]?.jsonObject
+        val sName = seriesPrimary?.get("name")?.jsonPrimitive?.content?.trim().orEmpty()
+        val sPos = seriesPrimary?.get("position")?.jsonPrimitive?.content?.trim().orEmpty()
+        val sPosInt = Regex("\\d+").find(sPos)?.value?.toIntOrNull()?.takeIf { it in 1..99 }
+        val seriesHints = if (sName.isNotBlank()) {
+            listOf(if (sPos.isNotBlank()) "$sName #$sPos" else sName)
+        } else emptyList()
+        val isbn = normalizeIsbn(obj["isbn"]?.jsonPrimitive?.content.orEmpty())
+        val normalized = GenreNormalizer.normalize(rawCats, rawCats, "$title $subtitle $summary")
         BookMetadata(
             isbn = isbn,
             title = title,
@@ -688,51 +764,53 @@ class BookMetadataFetcher(
             publisher = publisher,
             publishedYear = year,
             description = summary,
-            categories = categories,
+            categories = normalized.allGenres.ifEmpty { rawCats },
             coverUrl = image,
             language = language,
-            seriesHints = seriesHints
+            seriesHints = seriesHints,
+            sources = listOf("Audnex"),
+            subjects = rawCats,
+            seriesNameHint = sName,
+            seriesIndexHint = sPosInt
         )
     } catch (_: Exception) {
         null
     }
 
     private suspend fun BookMetadata.enrichMetadata(): BookMetadata {
-        var current = isbn?.let { fetchIsbnMetadata(it) } ?: this
-        if (current.title.isNotBlank() && (current.coverUrl.isNullOrBlank() || current.description.isBlank() || current.pageCount == null)) {
-            val ranked = searchAndRankByTitleAuthor(current.title, current.author, maxResults = 8).firstOrNull()
-            if (ranked != null) {
-                current = current.copy(
-                    isbn = current.isbn ?: ranked.isbn,
-                    subtitle = current.subtitle.ifBlank { ranked.subtitle },
-                    author = current.author.ifBlank { ranked.author },
-                    publisher = current.publisher.ifBlank { ranked.publisher },
-                    publishedYear = current.publishedYear ?: ranked.publishedYear,
-                    description = current.description.ifBlank { ranked.description },
-                    categories = current.categories.ifEmpty { ranked.categories },
-                    coverUrl = current.coverUrl ?: ranked.coverUrl,
-                    pageCount = current.pageCount ?: ranked.pageCount,
-                    language = current.language.ifBlank { ranked.language },
-                    seriesHints = (current.seriesHints + ranked.seriesHints).distinct()
-                )
-            }
+        val enriched = deepResearch(isbn = isbn, title = title, author = author)
+        return if (enriched != null) {
+            MetadataFusion.fuse(
+                candidates = listOf(this, enriched),
+                targetTitle = title,
+                targetAuthor = author,
+                targetIsbn = isbn
+            ) ?: this
+        } else {
+            this
         }
-        return current
     }
 
-    private fun OlDoc.toMetadata(): BookMetadata = BookMetadata(
-        isbn = isbn?.firstOrNull { it.length == 13 } ?: isbn?.firstOrNull(),
-        title = title ?: "",
-        subtitle = subtitle ?: "",
-        author = authorName?.joinToString(", ").orEmpty(),
-        publisher = publisher?.firstOrNull().orEmpty(),
-        publishedYear = firstPublishYear,
-        categories = subjects?.take(6).orEmpty(),
-        coverUrl = coverId?.takeIf { it > 0 }?.let { "https://covers.openlibrary.org/b/id/$it-L.jpg" },
-        pageCount = numberOfPagesMedian?.takeIf { it > 0 },
-        language = language?.firstOrNull().orEmpty(),
-        seriesHints = series.orEmpty()
-    )
+    private fun OlDoc.toMetadata(): BookMetadata {
+        val rawSubjects = subjects?.take(12).orEmpty()
+        val normalized = GenreNormalizer.normalize(rawSubjects, rawSubjects, "${title.orEmpty()} ${subtitle.orEmpty()}")
+        val rawLang = language?.firstOrNull().orEmpty()
+        return BookMetadata(
+            isbn = isbn?.firstOrNull { it.length == 13 } ?: isbn?.firstOrNull(),
+            title = title ?: "",
+            subtitle = subtitle ?: "",
+            author = authorName?.joinToString(", ").orEmpty(),
+            publisher = publisher?.firstOrNull().orEmpty(),
+            publishedYear = firstPublishYear,
+            categories = normalized.allGenres.ifEmpty { rawSubjects.take(6) },
+            coverUrl = coverId?.takeIf { it > 0 }?.let { "https://covers.openlibrary.org/b/id/$it-L.jpg" },
+            pageCount = numberOfPagesMedian?.takeIf { it in 20..3000 },
+            language = DnbCatalogClient.mapIsoLanguage(rawLang),
+            seriesHints = series.orEmpty(),
+            sources = listOf("Open Library"),
+            subjects = rawSubjects
+        )
+    }
 
     suspend fun search(query: String, maxResults: Int = 20): List<BookMetadata> = try {
         val candidates = classifyIdentifier(query)
@@ -747,14 +825,16 @@ class BookMetadataFetcher(
                 "id_goodreads:" + candidates.first { it.first == IdentifierKind.GOODREADS }.second
             else -> query.replace("intitle:", "").replace("inauthor:", "")
         }
-        val gb = callApi { googleBooksApi.search(gbQuery, maxResults) }?.items.orEmpty()
-        val ol = callApi { openLibraryApi.search(olQuery, maxResults) }?.docs.orEmpty()
-        val fromGb = gb.mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
-        val fromOl = ol.map { it.toMetadata() }
-        (fromGb + fromOl)
-    } catch (e: NoNetworkException) {
+        coroutineScope {
+            val gbDef = async { callApi { googleBooksApi.search(gbQuery, maxResults) }?.items.orEmpty() }
+            val olDef = async { callApi { openLibraryApi.search(olQuery, maxResults) }?.docs.orEmpty() }
+            val fromGb = gbDef.await().mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
+            val fromOl = olDef.await().map { it.toMetadata() }
+            (fromGb + fromOl)
+        }
+    } catch (_: NoNetworkException) {
         emptyList()
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         emptyList()
     }
 
@@ -771,43 +851,73 @@ class BookMetadataFetcher(
 
         val allCandidates = mutableListOf<BookMetadata>()
 
-        // 1. Google Books precise query
-        val gbPreciseQuery = buildString {
-            append("intitle:\"$baseTitle\"")
-            if (primaryAuthor.isNotBlank()) append(" inauthor:\"$primaryAuthor\"")
-        }
-        val gbPrecise = callApi { googleBooksApi.search(gbPreciseQuery, maxResults) }
-            ?.items.orEmpty()
-            .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
-        allCandidates += gbPrecise
-
-        // 2. Google Books broader query (if precise had few results or none with cover)
-        if (allCandidates.none { !it.coverUrl.isNullOrBlank() } || allCandidates.size < 3) {
-            val gbBroadQuery = buildString {
-                append(baseTitle)
-                if (primaryAuthor.isNotBlank()) append(" $primaryAuthor")
+        // Alle Hauptkataloge parallel abfragen
+        coroutineScope {
+            val gbDef = async {
+                val gbPreciseQuery = buildString {
+                    append("intitle:\"$baseTitle\"")
+                    if (primaryAuthor.isNotBlank()) append(" inauthor:\"$primaryAuthor\"")
+                }
+                val precise = callApi { googleBooksApi.search(gbPreciseQuery, maxResults) }
+                    ?.items.orEmpty()
+                    .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
+                if (precise.size >= 3 && precise.any { !it.coverUrl.isNullOrBlank() }) {
+                    precise
+                } else {
+                    val broadQuery = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
+                    val broad = callApi { googleBooksApi.search(broadQuery, maxResults) }
+                        ?.items.orEmpty()
+                        .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
+                    precise + broad
+                }
             }
-            val gbBroad = callApi { googleBooksApi.search(gbBroadQuery, maxResults) }
-                ?.items.orEmpty()
-                .mapNotNull { it.volumeInfo?.let { v -> toMetadata(null, v) } }
-            allCandidates += gbBroad
-        }
 
-        // 3. Open Library dedicated title + author search
-        val olDocs = callApi {
-            openLibraryApi.searchByTitleAuthor(
-                title = baseTitle,
-                author = primaryAuthor.ifBlank { null },
-                limit = 10
-            )
-        }?.docs.orEmpty().map { it.toMetadata() }
-        allCandidates += olDocs
+            val olDef = async {
+                val docs = callApi {
+                    openLibraryApi.searchByTitleAuthor(
+                        title = baseTitle,
+                        author = primaryAuthor.ifBlank { null },
+                        limit = 8
+                    )
+                }?.docs.orEmpty()
+                docs.mapIndexed { idx, doc ->
+                    val meta = doc.toMetadata()
+                    val wid = doc.workId
+                    if (idx == 0 && wid != null) enrichWithOlWork(meta, wid) else meta
+                }
+            }
 
-        // 4. Apple Books (iTunes) & Goodreads (crucial for German indie / KDP / self-published eBooks)
-        if (allCandidates.size < 5 || allCandidates.none { it.title.equals(baseTitle, ignoreCase = true) && !it.coverUrl.isNullOrBlank() }) {
-            val combinedQuery = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
-            allCandidates += fetchItunesBooks(combinedQuery, limit = 8)
-            allCandidates += fetchGoodreadsBooks(combinedQuery)
+            val dnbDef = async {
+                try {
+                    dnbClient.searchByTitleAuthor(baseTitle, primaryAuthor, maxRecords = 5, fetchBlurbForFirst = false)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+
+            val appleDef = async {
+                val combinedQuery = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
+                try {
+                    fetchItunesBooks(combinedQuery, limit = 8)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+
+            val grDef = async {
+                val combinedQuery = listOf(baseTitle, primaryAuthor).filter { it.isNotBlank() }.joinToString(" ")
+                try {
+                    fetchGoodreadsBooks(combinedQuery)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+
+            allCandidates += gbDef.await()
+            allCandidates += olDef.await()
+            allCandidates += dnbDef.await()
+            allCandidates += appleDef.await()
+            allCandidates += grDef.await()
         }
 
         if (allCandidates.isEmpty()) return emptyList()
@@ -820,71 +930,34 @@ class BookMetadataFetcher(
 
         if (scored.isEmpty()) return emptyList()
 
-        // Merge top candidate with best cover and best description from same-book editions
         val ranked = scored.map { it.first }
-        val top = ranked.first()
-        val bestCover = ranked.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
-        val bestDesc = ranked.firstOrNull { it.description.length > top.description.length }?.description ?: top.description
-        val bestSubtitle = ranked.firstOrNull { it.subtitle.isNotBlank() }?.subtitle ?: top.subtitle
-        val bestPages = ranked.firstOrNull { (it.pageCount ?: 0) > 0 }?.pageCount ?: top.pageCount
-        val bestYear = top.publishedYear ?: ranked.firstOrNull { it.publishedYear != null }?.publishedYear
-        val bestPublisher = top.publisher.ifBlank { ranked.firstOrNull { it.publisher.isNotBlank() }?.publisher.orEmpty() }
-        val bestCategories = (top.categories + ranked.flatMap { it.categories }).distinct().take(6)
-        val bestSeriesHints = ranked.flatMap { it.seriesHints }.distinct()
-
-        val mergedTop = top.copy(
-            coverUrl = top.coverUrl ?: bestCover,
-            description = bestDesc,
-            subtitle = top.subtitle.ifBlank { bestSubtitle },
-            pageCount = bestPages,
-            publishedYear = bestYear,
-            publisher = bestPublisher,
-            categories = bestCategories,
-            seriesHints = bestSeriesHints
-        )
+        // Intelligente Fusion für den Top-Treffer (mit Bandnummer-Schutz & deutscher Klappentext-Priorität)
+        val mergedTop = MetadataFusion.fuse(
+            candidates = ranked.take(8),
+            targetTitle = cleanTitle,
+            targetAuthor = primaryAuthor
+        ) ?: ranked.first()
 
         return listOf(mergedTop) + ranked.drop(1)
     }
 
     suspend fun findByTitleAuthor(title: String, author: String): FetchResult = try {
+        val deep = deepResearch(isbn = null, title = title, author = author)
+        if (deep != null && deep.title.isNotBlank()) {
+            return FetchResult.Success(deep)
+        }
         val ranked = searchAndRankByTitleAuthor(title, author)
         val best = ranked.firstOrNull()
-        if (best != null && (!best.coverUrl.isNullOrBlank() || best.description.isNotBlank())) {
-            return FetchResult.Success(best)
-        }
-        val baseTitle = stripSeriesFromTitle(title.trim())
-        val cql = buildString {
-            append("tit=\"${baseTitle.replace("\"", "")}\"")
-            if (author.isNotBlank()) append(" and per=\"${author.trim().replace("\"", "")}\"")
-        }
-        val dnb = fetchDnbQuery(cql)
-        if (dnb != null && dnb.title.isNotBlank()) {
-            val isbn = dnb.isbn
-            if (isbn != null) {
-                val byIsbn = fetchByIdentifier(isbn)
-                if (byIsbn is FetchResult.Success) return byIsbn
-            }
-            return FetchResult.Success(
-                if (best != null) {
-                    dnb.copy(
-                        coverUrl = dnb.coverUrl ?: best.coverUrl,
-                        description = dnb.description.ifBlank { best.description },
-                        pageCount = dnb.pageCount ?: best.pageCount,
-                        seriesHints = (dnb.seriesHints + best.seriesHints).distinct()
-                    )
-                } else dnb
-            )
-        }
         if (best != null) FetchResult.Success(best) else FetchResult.NotFound
-    } catch (e: NoNetworkException) {
+    } catch (_: NoNetworkException) {
         FetchResult.NoNetwork
     } catch (e: Exception) {
         FetchResult.Error(e.message ?: "Unbekannter Fehler.")
     }
 
     /**
-     * Sucht mehrere passende Bücher nach Titel (und optional Autor:in) über Google Books, Open Library und DNB
-     * für die Auswahl beim Buch-Erfassen.
+     * Sucht mehrere passende Bücher nach Titel (und optional Autor:in) über Google Books, Open Library,
+     * DNB, Apple Books und Goodreads für die Auswahl beim Buch-Erfassen.
      */
     suspend fun searchByTitle(
         title: String,
@@ -894,19 +967,7 @@ class BookMetadataFetcher(
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank()) return SearchListResult.Empty
         return try {
-            val ranked = searchAndRankByTitleAuthor(cleanTitle, author.trim(), maxResults = maxResults).toMutableList()
-            if (ranked.size < 3) {
-                val baseTitle = stripSeriesFromTitle(cleanTitle)
-                val cql = buildString {
-                    append("tit=\"${baseTitle.replace("\"", "")}\"")
-                    if (author.isNotBlank()) append(" and per=\"${author.trim().replace("\"", "")}\"")
-                }
-                val dnb = fetchDnbQuery(cql)
-                if (dnb != null && dnb.title.isNotBlank()) {
-                    val enrichedDnb = dnb.isbn?.let { fetchIsbnMetadata(it) } ?: dnb
-                    ranked += enrichedDnb
-                }
-            }
+            val ranked = searchAndRankByTitleAuthor(cleanTitle, author.trim(), maxResults = maxResults)
             val deduped = ranked
                 .filter { it.title.isNotBlank() }
                 .distinctBy { b ->
@@ -926,8 +987,8 @@ class BookMetadataFetcher(
     }
 
     /**
-     * Liefert mehrere passende Cover-Kandidaten (verschiedene Ausgaben von Google Books & Open Library)
-     * für die manuelle oder automatische Cover-Auswahl auf der Buchdetailseite.
+     * Liefert mehrere passende Cover-Kandidaten (verschiedene Ausgaben von Google Books, Apple Books,
+     * Goodreads & Open Library) für die manuelle oder automatische Cover-Auswahl auf der Buchdetailseite.
      */
     suspend fun findCoverCandidates(
         title: String,
@@ -949,7 +1010,8 @@ class BookMetadataFetcher(
                     title = title,
                     author = author,
                     publisher = "Open Library ISBN-Cover",
-                    coverUrl = "https://covers.openlibrary.org/b/isbn/$cleanIsbn-L.jpg?default=false"
+                    coverUrl = "https://covers.openlibrary.org/b/isbn/$cleanIsbn-L.jpg?default=false",
+                    sources = listOf("Open Library")
                 )
             }
         }
@@ -957,19 +1019,9 @@ class BookMetadataFetcher(
             .filter { !it.coverUrl.isNullOrBlank() }
 
         list.distinctBy { it.coverUrl }.take(8)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         emptyList()
     }
-
-    private fun stripSeriesFromTitle(raw: String): String =
-        raw.replace(Regex("\\s*\\([^()]*\\)\\s*$"), "")
-            .substringBefore(" – Band ")
-            .substringBefore(" - Band ")
-            .substringBefore(": Band ")
-            .substringBefore(" – Teil ")
-            .substringBefore(" - Teil ")
-            .trim()
-            .ifBlank { raw.trim() }
 
     private fun scoreCandidate(
         candidate: BookMetadata,
@@ -1012,7 +1064,7 @@ class BookMetadataFetcher(
             val authorTokens = targetAuthor.split(Regex("\\s+")).filter { it.length >= 3 }
             val lastName = authorTokens.lastOrNull().orEmpty()
             when {
-                candAuthor.contains(targetAuthor) || targetAuthor.contains(candAuthor) && candAuthor.isNotBlank() -> score += 45
+                candAuthor.contains(targetAuthor) || (targetAuthor.contains(candAuthor) && candAuthor.isNotBlank()) -> score += 45
                 lastName.isNotBlank() && candAuthor.contains(lastName) -> score += 35
                 candAuthor.isBlank() -> score -= 10
                 else -> score -= 55
@@ -1020,15 +1072,15 @@ class BookMetadataFetcher(
         }
 
         // Cover availability
-        if (!candidate.coverUrl.isNullOrBlank()) {
-            score += 35
-        }
+        if (!candidate.coverUrl.isNullOrBlank()) score += 30
 
         // Rich metadata bonus
-        if (candidate.description.length > 60) score += 15
-        if ((candidate.pageCount ?: 0) > 0) score += 5
-        if (candidate.categories.isNotEmpty()) score += 5
-        if (candidate.language.equals("de", ignoreCase = true)) score += 6
+        if (candidate.description.length > 80) score += 16
+        if (MetadataFusion.isLikelyGerman(candidate.description)) score += 10
+        if ((candidate.pageCount ?: 0) in 20..3000) score += 6
+        if (candidate.categories.isNotEmpty()) score += 6
+        if (candidate.language.equals("de", ignoreCase = true)) score += 8
+        if ("DNB" in candidate.sources) score += 8
 
         return score
     }
@@ -1036,11 +1088,11 @@ class BookMetadataFetcher(
     private suspend fun <T> callApi(block: suspend () -> T): T? = withContext(Dispatchers.IO) {
         try {
             block()
-        } catch (e: IOException) {
+        } catch (_: IOException) {
             throw NoNetworkException()
-        } catch (e: HttpException) {
+        } catch (_: HttpException) {
             null
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -1053,23 +1105,40 @@ class BookMetadataFetcher(
     ): BookMetadata {
         val coverFromGb = gb?.imageLinks?.bestUrl()
         val coverFromOl = ol?.bestCoverId?.let { "https://covers.openlibrary.org/b/id/$it-L.jpg" }
+        val sources = buildList {
+            if (gb != null) add("Google Books")
+            if (ol != null) add("Open Library")
+        }
+        val rawSubjects = (gb?.categories.orEmpty() + ol?.subjects.orEmpty()).distinct()
+        val title = gb?.title?.ifBlank { null } ?: ol?.title.orEmpty()
+        val subtitle = gb?.subtitle?.ifBlank { null } ?: ol?.subtitle.orEmpty()
+        val desc = gb?.description?.ifBlank { null } ?: ol?.descriptionText().orEmpty()
+        val normalized = GenreNormalizer.normalize(
+            rawCategories = gb?.categories.orEmpty(),
+            rawSubjects = rawSubjects,
+            titleAndDescription = "$title $subtitle $desc"
+        )
         return BookMetadata(
             isbn = isbn,
-            title = gb?.title?.ifBlank { null } ?: ol?.title.orEmpty(),
-            subtitle = gb?.subtitle?.ifBlank { null } ?: ol?.subtitle.orEmpty(),
+            title = title,
+            subtitle = subtitle,
             author = gb?.authors?.joinToString(", ")?.ifBlank { null }
                 ?: olAuthors.joinToString(", "),
             publisher = gb?.publisher?.ifBlank { null }
                 ?: ol?.publishers?.firstOrNull().orEmpty(),
             publishedYear = parseYear(gb?.publishedDate) ?: parseYear(ol?.publishDate),
-            description = gb?.description.orEmpty(),
-            categories = gb?.categories?.take(6)
-                ?: ol?.subjects?.map { it.substringBefore('/') }?.distinct()?.take(6)
-                ?: emptyList(),
+            description = desc,
+            categories = normalized.allGenres.ifEmpty {
+                gb?.categories?.take(6)
+                    ?: ol?.subjects?.map { it.substringBefore('/') }?.distinct()?.take(6)
+                    ?: emptyList()
+            },
             coverUrl = coverFromGb ?: coverFromOl,
-            pageCount = gb?.pageCount?.takeIf { it > 0 } ?: ol?.numberOfPages?.takeIf { it > 0 },
-            language = gb?.language.orEmpty(),
-            seriesHints = ol?.series.orEmpty()
+            pageCount = gb?.pageCount?.takeIf { it in 20..3000 } ?: ol?.numberOfPages?.takeIf { it in 20..3000 },
+            language = DnbCatalogClient.mapIsoLanguage(gb?.language?.ifBlank { null } ?: ol?.primaryLanguage.orEmpty()),
+            seriesHints = ol?.series.orEmpty(),
+            sources = sources,
+            subjects = rawSubjects.take(15)
         )
     }
 
@@ -1077,18 +1146,25 @@ class BookMetadataFetcher(
         val identifiers = info.industryIdentifiers.orEmpty()
         val isbn13 = identifiers.firstOrNull { it.type == "ISBN_13" }?.identifier
         val isbn10 = identifiers.firstOrNull { it.type == "ISBN_10" }?.identifier
+        val rawCats = info.categories?.take(8).orEmpty()
+        val title = info.title.orEmpty()
+        val subtitle = info.subtitle.orEmpty()
+        val desc = info.description.orEmpty()
+        val normalized = GenreNormalizer.normalize(rawCats, rawCats, "$title $subtitle $desc")
         return BookMetadata(
             isbn = isbn ?: isbn13 ?: isbn10,
-            title = info.title.orEmpty(),
-            subtitle = info.subtitle.orEmpty(),
+            title = title,
+            subtitle = subtitle,
             author = info.authors?.joinToString(", ").orEmpty(),
             publisher = info.publisher.orEmpty(),
             publishedYear = parseYear(info.publishedDate),
-            description = info.description.orEmpty(),
-            categories = info.categories?.take(6).orEmpty(),
+            description = desc,
+            categories = normalized.allGenres.ifEmpty { rawCats },
             coverUrl = info.imageLinks?.bestUrl(),
-            pageCount = info.pageCount?.takeIf { it > 0 },
-            language = info.language.orEmpty()
+            pageCount = info.pageCount?.takeIf { it in 20..3000 },
+            language = DnbCatalogClient.mapIsoLanguage(info.language.orEmpty()),
+            sources = listOf("Google Books"),
+            subjects = rawCats
         )
     }
 
@@ -1098,15 +1174,24 @@ class BookMetadataFetcher(
         private val amazonUrlRegex = Regex("(?:dp|gp/product|gp/aw/d|ASIN)/([A-Z0-9]{10})", RegexOption.IGNORE_CASE)
         private val asinRegex = Regex("B0[A-Z0-9]{8}")
 
+        /**
+         * Bereinigt Buchtitel um Serien-/Band-Anhänge und Genre-Untertitel für sauberere Katalog-Abfragen.
+         */
+        fun stripSeriesFromTitle(raw: String): String =
+            raw.replace(Regex("\\s*[(\\[][^()\\[\\]]*[)\\]]\\s*$"), "")
+                .replace(Regex("\\s*[:–—-]\\s*(?:Band|Bd\\.?|Teil|Buch|Book|Vol\\.?|Volume|Jahr|Nr\\.?)\\s*[\\dIVXivx]+.*$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s*[:–—-]\\s*(?:Roman|Thriller|Kriminalroman|Psychothriller|Fantasy-?Roman|Liebesroman|Trilogie|Dilogie|Sonderausgabe|Taschenbuch)\\s*$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+#\\d+\\s*$"), "")
+                .trim()
+                .ifBlank { raw.trim() }
+
         fun classifyIdentifier(raw: String): List<Pair<IdentifierKind, String>> {
             val extracted = amazonUrlRegex.find(raw)?.groupValues?.getOrNull(1) ?: raw
             val cleaned = extracted.trim().uppercase().filter { it.isLetterOrDigit() }
             val result = mutableListOf<Pair<IdentifierKind, String>>()
-            // ISBN nur mit gültiger Prüfziffer übernehmen (sonst Fehltreffer bei reinen Zahlen-IDs)
             normalizeIsbn(extracted)?.let { isbn ->
                 if (isbn.length != 10 || isbn10ChecksumOk(isbn)) result += IdentifierKind.ISBN to isbn
             }
-            // Echte ASINs beginnen mit "B0" – keine beliebigen Wörter als ASIN behandeln
             if (cleaned.matches(asinRegex)) {
                 result += IdentifierKind.ASIN to cleaned
             }
@@ -1141,12 +1226,10 @@ class BookMetadataFetcher(
         }
 
         fun normalizeIsbn(raw: String): String? {
-            // Entferne typische Präfixe wie "ISBN-13:", "ISBN-10:", "ISBN", "EAN-13:", "EAN:"
             val withoutPrefix = raw.trim()
                 .replace(Regex("(?i)\\b(?:ISBN|EAN)(?:[-\\s]?(?:13|10))?\\s*[:=]?\\s*"), "")
             val cleaned = withoutPrefix.uppercase().filter { it.isDigit() || it == 'X' }
 
-            // EAN-13 mit 2- oder 5-stelligem Preis-Zusatz (z. B. 978342321999051299)
             if (cleaned.length in listOf(15, 18) &&
                 (cleaned.startsWith("978") || cleaned.startsWith("979")) &&
                 cleaned.take(13).all { it.isDigit() }
@@ -1156,7 +1239,6 @@ class BookMetadataFetcher(
             if (cleaned.length == 13 && cleaned.all { it.isDigit() }) return cleaned
             if (cleaned.length == 10 && cleaned.dropLast(1).all { it.isDigit() }) return cleaned
 
-            // Fallback: eingebettete 13-stellige (978/979) oder 10-stellige ISBN mit Bindestrichen/Leerzeichen extrahieren
             val embedded13 = Regex("(97[89](?:[-\\s–—−]?\\d){10})").find(withoutPrefix)?.groupValues?.get(1)
             if (embedded13 != null) {
                 val d13 = embedded13.filter { it.isDigit() }
@@ -1171,6 +1253,6 @@ class BookMetadataFetcher(
         }
 
         fun parseYear(raw: String?): Int? =
-            raw?.let { Regex("\\d{4}").find(it)?.value?.toIntOrNull() }
+            raw?.let { Regex("\\d{4}").find(it)?.value?.toIntOrNull()?.takeIf { y -> y in 1450..2035 } }
     }
 }

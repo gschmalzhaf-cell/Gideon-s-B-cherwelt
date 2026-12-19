@@ -112,6 +112,116 @@ object LlmPrompts {
         return system to user
     }
 
+    /**
+     * Faktenbasierter Tiefenrecherche-Prompt: Füttert reale Katalogdaten (DNB, Google Books,
+     * Open Library, Apple Books, Wikidata/Wikipedia) in das LLM, damit fehlende Buchpunkte
+     * (Genre, Subgenre, Reihe, Band, Universum, Tropes, Spice, deutscher Klappentext, Stimmung, Pacing)
+     * ohne Halluzinationen ergänzt werden.
+     */
+    fun groundedDeepResearch(
+        catalog: List<Trope>,
+        title: String,
+        subtitle: String = "",
+        author: String = "",
+        isbn: String = "",
+        publisher: String = "",
+        publishedYear: Int? = null,
+        pageCount: Int? = null,
+        language: String = "",
+        existingDescription: String = "",
+        existingGenre: String = "",
+        existingSubgenre: String = "",
+        existingSeriesName: String = "",
+        existingSeriesIndex: Int? = null,
+        existingUniverseName: String = "",
+        catalogMetadata: com.gideon.buecherwelt.data.network.BookMetadata? = null,
+        needsGermanDescription: Boolean = false
+    ): Pair<String, String> {
+        val system = """
+            Du bist ein akribischer literarischer Recherche-Assistent für eine deutschsprachige Buchbibliothek.
+            Du erhältst verifizierte Fakten aus Buchkatalogen (DNB, Google Books, Open Library, Apple Books, Wikidata/Wikipedia)
+            und ergänzt ausschließlich die noch fehlenden Buch-Attribute, streng faktenbasiert.
+            Antworte AUSSCHLIESSLICH mit einem validen JSON-Objekt ohne Markdown-Fences oder Begleittext:
+            {
+              "found": true,
+              "title": "",
+              "subtitle": "",
+              "author": "",
+              "isbn": "",
+              "publisher": "",
+              "publishedYear": null,
+              "pageCount": null,
+              "language": "de",
+              "description": "",
+              "genre": "",
+              "subgenre": "",
+              "seriesName": "",
+              "seriesIndex": null,
+              "universeName": "",
+              "spice": null,
+              "tropes": [],
+              "mood": "",
+              "pacing": "",
+              "themes": []
+            }
+            Strenge Qualitätsregeln:
+            1. HALLUZINIERE KEINE harten Zahlen oder Kennungen: Setze "isbn", "pageCount", "publishedYear" und "publisher" NUR, wenn sie in den Katalogdaten stehen oder du das Buch zu 100 % sicher kennst; sonst null bzw. "".
+            2. "genre" & "subgenre": Nutze klare, saubere deutsche Bezeichnungen (z. B. Genre "Romantasy", Subgenre "High Fantasy" oder "New Adult", "Psychothriller", "Dystopie", "Urban Fantasy", "Historischer Roman") – niemals englische BISAC-Strings wie "Juvenile Fiction".
+            3. "seriesName" & "seriesIndex": Exakter Reihenname und Bandnummer (ganze Zahl >= 1), falls das Buch Teil einer Buchreihe ist; bei Einzelbänden leer bzw. null.
+            4. "universeName": Übergeordnetes Buch-Universum (z. B. "Maasverse", "Grishaverse", "Empyrean-Universum", "Cosmere", "Mittelerde"), sonst "".
+            5. "tropes": Wähle bis zu 8 wirklich passende Tropes EXAKT geschrieben wie in der Katalog-Liste unten.
+            6. "spice": Ganze Zahl 0–5 (0 = keine Liebesszenen, 5 = sehr explizit) nur bei klarer Einordnung, sonst null.
+            7. "description": Wenn "deutscher Klappentext benötigt" = ja, formuliere einen mitreißenden, spoilerfreien deutschen Klappentext (3–5 Sätze). Falls ein englischer Katalog-Klappentext vorliegt, übersetze und straffe ihn originalgetreu ins Deutsche! Sonst leer lassen.
+            8. "mood" (z. B. "Düster & atmosphärisch"), "pacing" (z. B. "Slow Burn" / "Rasanter Pageturner"), "themes" (2–5 deutsche Stichworte).
+            9. Wenn das Buch trotz aller Hinweise unbekannt ist, setze "found": false.
+        """.trimIndent()
+
+        val catalogText = catalog.joinToString("\n") { "- ${it.name} (${it.category})" }
+        val user = buildString {
+            appendLine("=== Aktuelles Buch in der Bibliothek ===")
+            if (title.isNotBlank()) appendLine("- Titel: $title")
+            if (subtitle.isNotBlank()) appendLine("- Untertitel: $subtitle")
+            if (author.isNotBlank()) appendLine("- Autor:in: $author")
+            if (isbn.isNotBlank()) appendLine("- ISBN: $isbn")
+            if (publisher.isNotBlank()) appendLine("- Verlag: $publisher")
+            if (publishedYear != null) appendLine("- Erscheinungsjahr: $publishedYear")
+            if (pageCount != null) appendLine("- Seitenzahl: $pageCount")
+            if (language.isNotBlank()) appendLine("- Sprache: $language")
+            if (existingGenre.isNotBlank()) appendLine("- Bisheriges Genre: $existingGenre")
+            if (existingSubgenre.isNotBlank()) appendLine("- Bisheriges Subgenre: $existingSubgenre")
+            if (existingSeriesName.isNotBlank()) appendLine("- Bisherige Reihe: $existingSeriesName (Band ${existingSeriesIndex ?: "?"})")
+            if (existingUniverseName.isNotBlank()) appendLine("- Bisheriges Universum: $existingUniverseName")
+            appendLine("- Deutscher Klappentext benötigt: ${if (needsGermanDescription) "ja" else "nein"}")
+            if (existingDescription.isNotBlank()) {
+                appendLine("- Vorhandene Beschreibung: ${existingDescription.take(1500)}")
+            }
+
+            if (catalogMetadata != null) {
+                appendLine()
+                appendLine("=== Verifizierte Katalog- & Wissensdaten (${catalogMetadata.sources.joinToString(", ").ifBlank { "Katalog" }}) ===")
+                if (catalogMetadata.originalTitle.isNotBlank()) appendLine("- Originaltitel: ${catalogMetadata.originalTitle}")
+                if (catalogMetadata.subtitle.isNotBlank()) appendLine("- Katalog-Untertitel: ${catalogMetadata.subtitle}")
+                if (catalogMetadata.publisher.isNotBlank()) appendLine("- Katalog-Verlag: ${catalogMetadata.publisher}")
+                if (catalogMetadata.publishedYear != null) appendLine("- Katalog-Jahr: ${catalogMetadata.publishedYear}")
+                if (catalogMetadata.pageCount != null) appendLine("- Katalog-Seitenzahl: ${catalogMetadata.pageCount}")
+                if (catalogMetadata.categories.isNotEmpty()) appendLine("- Katalog-Genres: ${catalogMetadata.categories.joinToString(", ")}")
+                if (catalogMetadata.subjects.isNotEmpty()) appendLine("- Katalog-Schlagwörter/Subjects: ${catalogMetadata.subjects.take(20).joinToString(", ")}")
+                if (catalogMetadata.seriesNameHint.isNotBlank() || catalogMetadata.seriesHints.isNotEmpty()) {
+                    appendLine("- Katalog-Reihenhinweise: ${(listOfNotNull(catalogMetadata.seriesNameHint.takeIf { it.isNotBlank() }?.let { s -> catalogMetadata.seriesIndexHint?.let { "$s #$it" } ?: s }) + catalogMetadata.seriesHints).distinct().joinToString(" | ")}")
+                }
+                if (catalogMetadata.universeHint.isNotBlank()) appendLine("- Katalog-Universum: ${catalogMetadata.universeHint}")
+                if (catalogMetadata.description.isNotBlank()) {
+                    appendLine("- Katalog-Klappentext / Wikipedia-Zusammenfassung: ${catalogMetadata.description.take(2000)}")
+                }
+            }
+
+            appendLine()
+            appendLine("=== Trope-Katalog (exakte Schreibweise verwenden) ===")
+            appendLine(catalogText)
+        }
+        return system to user
+    }
+
     fun bookRecommendations(
         profile: ReadingProfile,
         ownedTitles: List<String> = emptyList()

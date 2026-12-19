@@ -32,6 +32,9 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0" || true
 
+      - name: Unit-Tests ausführen (testDebugUnitTest)
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Debug-APK bauen (assembleDebug)
         env:
           GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}

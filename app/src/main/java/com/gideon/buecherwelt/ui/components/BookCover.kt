@@ -170,9 +170,24 @@ fun BookCover(
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.32f),
+                            Color.Black.copy(alpha = 0.34f),
+                            Color.White.copy(alpha = 0.16f),
+                            Color.Black.copy(alpha = 0.09f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        // Zarter oberer Lichtsaum für haptische Tiefe
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
                             Color.White.copy(alpha = 0.14f),
-                            Color.Black.copy(alpha = 0.10f),
                             Color.Transparent
                         )
                     )
@@ -182,10 +197,11 @@ fun BookCover(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(2.dp)
+                .width(2.5.dp)
                 .align(Alignment.CenterEnd)
-                .background(Color(0xFFFFFBF6).copy(alpha = 0.25f))
+                .background(Color(0xFFFFFBF6).copy(alpha = 0.28f))
         )
     }
 }
+
 

@@ -61,6 +61,50 @@ class LlmService(
         return LlmResponseParser.parseBookCompletion(content)
     }
 
+    suspend fun groundedDeepResearch(
+        config: LlmConfig,
+        title: String,
+        subtitle: String = "",
+        author: String = "",
+        isbn: String = "",
+        publisher: String = "",
+        publishedYear: Int? = null,
+        pageCount: Int? = null,
+        language: String = "",
+        existingDescription: String = "",
+        existingGenre: String = "",
+        existingSubgenre: String = "",
+        existingSeriesName: String = "",
+        existingSeriesIndex: Int? = null,
+        existingUniverseName: String = "",
+        catalogMetadata: com.gideon.buecherwelt.data.network.BookMetadata? = null,
+        needsGermanDescription: Boolean = false
+    ): AiBookCompletion? {
+        if (!config.isConfigured) return null
+        val catalog = tropeRepository.getAll()
+        val (system, user) = LlmPrompts.groundedDeepResearch(
+            catalog = catalog,
+            title = title,
+            subtitle = subtitle,
+            author = author,
+            isbn = isbn,
+            publisher = publisher,
+            publishedYear = publishedYear,
+            pageCount = pageCount,
+            language = language,
+            existingDescription = existingDescription,
+            existingGenre = existingGenre,
+            existingSubgenre = existingSubgenre,
+            existingSeriesName = existingSeriesName,
+            existingSeriesIndex = existingSeriesIndex,
+            existingUniverseName = existingUniverseName,
+            catalogMetadata = catalogMetadata,
+            needsGermanDescription = needsGermanDescription
+        )
+        val content = client.complete(config, system, user) ?: return null
+        return LlmResponseParser.parseBookCompletion(content)
+    }
+
     suspend fun recommendBooks(
         config: LlmConfig,
         profile: ReadingProfile,

@@ -8,9 +8,13 @@ import com.gideon.buecherwelt.data.local.ReadingStatus
 import com.gideon.buecherwelt.data.network.BookMetadata
 import com.gideon.buecherwelt.data.network.BookMetadataFetcher
 import com.gideon.buecherwelt.data.network.CoverCache
+import com.gideon.buecherwelt.data.network.WebBookResearch
 import com.gideon.buecherwelt.data.settings.LlmConfig
 import com.gideon.buecherwelt.data.settings.SettingsRepository
 import com.gideon.buecherwelt.domain.analysis.ReadingStatsCalculator
+import com.gideon.buecherwelt.domain.analysis.SeriesProgress
+import com.gideon.buecherwelt.domain.analysis.SimilarLocalBook
+import com.gideon.buecherwelt.domain.analysis.SmartLibraryEngine
 import com.gideon.buecherwelt.domain.llm.LlmService
 import com.gideon.buecherwelt.domain.model.Book
 import com.gideon.buecherwelt.domain.model.Trope
@@ -19,6 +23,7 @@ import com.gideon.buecherwelt.domain.recommendation.ScoredCandidate
 import com.gideon.buecherwelt.domain.repository.BookRepository
 import com.gideon.buecherwelt.domain.repository.TropeRepository
 import com.gideon.buecherwelt.domain.usecase.BookEnrichmentService
+import com.gideon.buecherwelt.domain.usecase.DeepResearchReport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,9 +31,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class DeepResearchUiState(
+    val isRunning: Boolean = false,
+    val phase: String? = null,
+    val lastReport: DeepResearchReport? = null,
+    val error: String? = null
+)
 
 class BookDetailViewModel(
     private val bookRepository: BookRepository,
@@ -39,7 +52,8 @@ class BookDetailViewModel(
     private val recommendationEngine: RecommendationEngine,
     private val llmService: LlmService,
     settingsRepository: SettingsRepository,
-    private val bookId: Long
+    private val bookId: Long,
+    private val webBookResearch: WebBookResearch? = null
 ) : ViewModel() {
 
     val book: StateFlow<Book?> = bookRepository.observeBook(bookId)
@@ -54,6 +68,15 @@ class BookDetailViewModel(
     val universeNames: StateFlow<List<String>> = bookRepository.observeUniverseNames()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val missingAttributes: StateFlow<List<String>> = book
+        .map { current -> if (current == null) emptyList() else BookEnrichmentService.missingAttributes(current) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val seriesProgress: StateFlow<SeriesProgress?> = combine(book, bookRepository.observeBooks()) { current, all ->
+        if (current == null || current.seriesName.isBlank()) null
+        else SmartLibraryEngine.findSeriesGapsForBook(current, all)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val localFit: StateFlow<Pair<Int, String>?> = combine(book, bookRepository.observeBooks()) { current, all ->
         if (current == null) null
         else {
@@ -62,10 +85,10 @@ class BookDetailViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val localSimilarBooks: StateFlow<List<com.gideon.buecherwelt.domain.analysis.SimilarLocalBook>> =
+    val localSimilarBooks: StateFlow<List<SimilarLocalBook>> =
         combine(book, bookRepository.observeBooks()) { current, all ->
             if (current == null) emptyList()
-            else com.gideon.buecherwelt.domain.analysis.SmartLibraryEngine.findSimilarInLibrary(current, all)
+            else SmartLibraryEngine.findSimilarInLibrary(current, all)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val characteristics: StateFlow<ReadingStatsCalculator.BookCharacteristics?> = combine(
@@ -119,6 +142,9 @@ class BookDetailViewModel(
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
+    private val _deepResearchState = MutableStateFlow(DeepResearchUiState())
+    val deepResearchState: StateFlow<DeepResearchUiState> = _deepResearchState.asStateFlow()
+
     private val _coverCandidates = MutableStateFlow<List<BookMetadata>>(emptyList())
     val coverCandidates: StateFlow<List<BookMetadata>> = _coverCandidates.asStateFlow()
 
@@ -143,17 +169,24 @@ class BookDetailViewModel(
                 _llmConfigured.update { config.isConfigured }
             }
         }
-        // Automatische Anreicherung beim Öffnen, falls Cover, Reihe/Universum, Beschreibung oder Tropes fehlen
+        // Automatische Anreicherung beim Öffnen, falls Cover, Reihe/Universum, Beschreibung, Genre oder Tropes fehlen
         viewModelScope.launch {
             val initial = book.filterNotNull().first()
             val needsCover = !CoverCache.isValidCoverFile(initial.coverPath)
             val needsDetails = initial.description.isBlank() ||
                 initial.tropes.isEmpty() ||
+                initial.pageCount == null ||
+                initial.genre.isBlank() ||
                 (initial.seriesName.isBlank() && initial.universeName.isBlank())
             if (needsCover || needsDetails) {
                 _refreshing.value = true
                 try {
-                    enrichmentService.refreshBook(initial.id, forceCoverRefresh = needsCover)
+                    enrichmentService.deepResearchBook(
+                        bookId = initial.id,
+                        forceCoverRefresh = needsCover,
+                        overwriteExisting = false,
+                        webBookResearch = webBookResearch
+                    )
                 } finally {
                     _refreshing.value = false
                 }
@@ -161,26 +194,76 @@ class BookDetailViewModel(
         }
     }
 
-    fun refreshCoverAndDetails(onDone: (String) -> Unit = {}) {
-        if (_refreshing.value) return
+    fun dismissResearchReport() {
+        _deepResearchState.update { it.copy(lastReport = null, error = null) }
+    }
+
+    /**
+     * Führt die mehrstufige Tiefenrecherche („Weitere Punkte recherchieren“) für dieses Buch aus:
+     * DNB MARC21 + Google Books + Open Library Works + Apple Books + Wikidata/Wikipedia + Web JSON-LD
+     * + deterministische Intelligenz + optionale faktenbasierte KI-Synthese.
+     */
+    fun runDeepResearch(
+        overwriteExisting: Boolean = false,
+        onDone: (String) -> Unit = {}
+    ) {
+        if (_refreshing.value || _deepResearchState.value.isRunning) return
         viewModelScope.launch {
             _refreshing.value = true
+            _deepResearchState.value = DeepResearchUiState(
+                isRunning = true,
+                phase = "Starte Tiefenrecherche (DNB, Google Books, Open Library, Apple Books, Wikidata)…"
+            )
             try {
-                val result = enrichmentService.refreshBook(bookId, forceCoverRefresh = true)
+                val current = book.value
+                val needsCover = overwriteExisting || !CoverCache.isValidCoverFile(current?.coverPath)
+                val result = enrichmentService.deepResearchBook(
+                    bookId = bookId,
+                    forceCoverRefresh = needsCover,
+                    overwriteExisting = overwriteExisting,
+                    llmService = llmService,
+                    llmConfig = llmConfig,
+                    webBookResearch = webBookResearch,
+                    onPhase = { phase ->
+                        _deepResearchState.update { it.copy(phase = phase) }
+                    }
+                )
                 result.fold(
-                    onSuccess = { updated ->
-                        val hasCover = CoverCache.isValidCoverFile(updated.coverPath) || !updated.coverUrl.isNullOrBlank()
-                        onDone(
-                            if (hasCover) "Cover & Buchdetails wurden aktualisiert."
-                            else "Buchdetails aktualisiert (kein Online-Cover gefunden)."
+                    onSuccess = { report ->
+                        _deepResearchState.value = DeepResearchUiState(
+                            isRunning = false,
+                            phase = null,
+                            lastReport = report,
+                            error = null
                         )
+                        val msg = when {
+                            report.updatedFields.isNotEmpty() ->
+                                "Neu ergänzt (${report.updatedFields.size}): ${report.updatedFields.take(4).joinToString(", ")}"
+                            report.sourcesUsed.isNotEmpty() ->
+                                "Abgeglichen via ${report.sourcesUsed.joinToString(", ")} – alle Daten aktuell."
+                            else ->
+                                "Keine zusätzlichen Katalogdaten gefunden."
+                        }
+                        onDone(msg)
                     },
-                    onFailure = { onDone("Aktualisierung fehlgeschlagen: ${it.message ?: "Unbekannter Fehler"}") }
+                    onFailure = { err ->
+                        val msg = "Recherche fehlgeschlagen: ${err.message ?: "Unbekannter Fehler"}"
+                        _deepResearchState.value = DeepResearchUiState(
+                            isRunning = false,
+                            phase = null,
+                            error = msg
+                        )
+                        onDone(msg)
+                    }
                 )
             } finally {
                 _refreshing.value = false
             }
         }
+    }
+
+    fun refreshCoverAndDetails(onDone: (String) -> Unit = {}) {
+        runDeepResearch(overwriteExisting = false, onDone = onDone)
     }
 
     fun loadCoverCandidates() {
@@ -375,7 +458,7 @@ class BookDetailViewModel(
                         insights.fitReason
                     )
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _insightsError.value = "KI-Analyse fehlgeschlagen."
             } finally {
                 _insightsLoading.value = false
@@ -408,7 +491,7 @@ class BookDetailViewModel(
                     BookMetadata(isbn = current.isbn, title = current.title, author = current.author)
                 )
                 _similar.value = recommendationEngine.similarTo(current, exclude)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _similarError.value = "Ähnliche Bücher konnten nicht geladen werden (offline?)."
             } finally {
                 _similarLoading.value = false

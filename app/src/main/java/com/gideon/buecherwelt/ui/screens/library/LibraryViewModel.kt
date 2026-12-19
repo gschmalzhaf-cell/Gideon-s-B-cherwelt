@@ -18,6 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class LibraryViewMode {
+    GRID,
+    LIST
+}
+
 enum class LibrarySortOrder(val label: String) {
     RECENT("Zuletzt"),
     TITLE("Titel A–Z"),
@@ -38,6 +43,8 @@ data class LibraryUiState(
     val series: String? = null,
     val universe: String? = null,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.RECENT,
+    val viewMode: LibraryViewMode = LibraryViewMode.GRID,
+    val yearlyGoal: Int = 24,
     val genres: List<String> = emptyList(),
     val tropes: List<String> = emptyList(),
     val seriesNames: List<String> = emptyList(),
@@ -55,6 +62,33 @@ data class LibraryUiState(
 ) {
     val readingBooks: List<Book>
         get() = books.filter { it.status == ReadingStatus.READING }
+
+    val readCount: Int
+        get() = books.count { it.status == ReadingStatus.READ }
+
+    val readingCount: Int
+        get() = books.count { it.status == ReadingStatus.READING }
+
+    val plannedCount: Int
+        get() = books.count { it.status == ReadingStatus.PLANNED }
+
+    val booksReadThisYear: Int
+        get() {
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            val cal = java.util.Calendar.getInstance()
+            return books.count { b ->
+                if (b.status != ReadingStatus.READ) return@count false
+                val ts = when {
+                    b.finishedAt > 0L -> b.finishedAt
+                    b.updatedAt > 0L -> b.updatedAt
+                    b.createdAt > 0L -> b.createdAt
+                    else -> 0L
+                }
+                if (ts <= 0L) return@count false
+                cal.timeInMillis = ts
+                cal.get(java.util.Calendar.YEAR) == currentYear
+            }
+        }
 
     val hasActiveFilters: Boolean
         get() = query.isNotBlank() ||
@@ -230,6 +264,44 @@ class LibraryViewModel(
     fun setSeries(series: String?) = _state.update { it.copy(series = series) }
     fun setUniverse(universe: String?) = _state.update { it.copy(universe = universe) }
     fun setSortOrder(order: LibrarySortOrder) = _state.update { it.copy(sortOrder = order) }
+    fun setViewMode(mode: LibraryViewMode) = _state.update { it.copy(viewMode = mode) }
+    fun setYearlyGoal(goal: Int) = _state.update { it.copy(yearlyGoal = goal.coerceIn(1, 365)) }
+    fun toggleStatusFilter(target: ReadingStatus) = _state.update {
+        it.copy(status = if (it.status == target) null else target)
+    }
+
+    fun updateReadingProgress(book: Book, newPage: Int) {
+        viewModelScope.launch {
+            val max = book.pageCount?.takeIf { it > 0 } ?: Int.MAX_VALUE
+            val clamped = newPage.coerceIn(0, max)
+            if (clamped == book.currentPage) return@launch
+            val now = System.currentTimeMillis()
+            val reachedEnd = book.pageCount != null && book.pageCount > 0 && clamped >= book.pageCount
+            val updated = book.copy(
+                currentPage = clamped,
+                lastReadAt = now,
+                startedReadingAt = if (book.startedReadingAt == 0L) now else book.startedReadingAt,
+                finishedAt = if (reachedEnd) now else book.finishedAt,
+                updatedAt = now
+            )
+            bookRepository.update(updated, book.tropes.map { it.id }.toSet())
+        }
+    }
+
+    fun markBookFinished(book: Book) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val updated = book.copy(
+                status = ReadingStatus.READ,
+                currentPage = book.pageCount?.takeIf { it > 0 } ?: book.currentPage,
+                startedReadingAt = if (book.startedReadingAt == 0L) now else book.startedReadingAt,
+                lastReadAt = now,
+                finishedAt = now,
+                updatedAt = now
+            )
+            bookRepository.update(updated, book.tropes.map { it.id }.toSet())
+        }
+    }
 
     fun resetFilters() = _state.update {
         it.copy(

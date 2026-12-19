@@ -3,6 +3,8 @@ package com.gideon.buecherwelt.ui.screens.detail
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,12 +33,15 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -70,7 +75,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.gideon.buecherwelt.R
 import com.gideon.buecherwelt.data.local.ReadingStatus
 import com.gideon.buecherwelt.data.local.TropesCatalog
 import com.gideon.buecherwelt.di.AppContainer
@@ -115,7 +123,8 @@ fun BookDetailScreen(
                 recommendationEngine = container.recommendationEngine,
                 llmService = container.llmService,
                 settingsRepository = container.settingsRepository,
-                bookId = bookId
+                bookId = bookId,
+                webBookResearch = container.webBookResearch
             )
         }
     )
@@ -134,6 +143,9 @@ fun BookDetailScreen(
     val universeBooks by viewModel.universeBooks.collectAsStateWithLifecycle()
     val seriesNames by viewModel.seriesNames.collectAsStateWithLifecycle()
     val universeNames by viewModel.universeNames.collectAsStateWithLifecycle()
+    val seriesProgress by viewModel.seriesProgress.collectAsStateWithLifecycle()
+    val missingAttributes by viewModel.missingAttributes.collectAsStateWithLifecycle()
+    val deepResearchState by viewModel.deepResearchState.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val coverCandidates by viewModel.coverCandidates.collectAsStateWithLifecycle()
     val coverCandidatesLoading by viewModel.coverCandidatesLoading.collectAsStateWithLifecycle()
@@ -493,23 +505,239 @@ fun BookDetailScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.refreshCoverAndDetails { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
-                            },
-                            enabled = !refreshing,
-                            modifier = Modifier.fillMaxWidth()
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            }
+
+            // 1b. TIEFENRECHERCHE & WEITERE PUNKTE RECHERCHIEREN (Multi-Source + Deterministisch + KI)
+            item {
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.42f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (refreshing) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Image(
+                                painter = painterResource(id = R.drawable.nb3_ai_research_spark),
+                                contentDescription = "Buch-Tiefenrecherche",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        width = 1.2.dp,
+                                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Weitere Punkte recherchieren",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = PlayfairDisplay,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val sourceLine = buildString {
+                                    append("DNB · Google Books · Open Library · Apple Books · Wikidata")
+                                    if (llmConfigured) append(" · KI")
+                                }
+                                Text(
+                                    text = sourceLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (refreshing) "Cover & Buchdetails werden geladen…" else "Cover & Buchdetails online aktualisieren")
+                        }
+
+                        if (missingAttributes.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                                ) {
+                                    Text(
+                                        text = "Noch offen:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                missingAttributes.take(7).forEach { field ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = field,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Alle zentralen Buchpunkte sind gepflegt – Tiefenabgleich ergänzt bei Bedarf weitere Details.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (deepResearchState.isRunning || refreshing) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                            )
+                            Text(
+                                text = deepResearchState.phase ?: "Recherchiere Buchdaten aus Katalogen…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.runDeepResearch(overwriteExisting = false) { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                },
+                                enabled = !refreshing && !deepResearchState.isRunning,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (deepResearchState.isRunning) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(Icons.Default.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    if (missingAttributes.isNotEmpty()) "Tiefenrecherche starten"
+                                    else "Daten tiefenprüfen"
+                                )
+                            }
+                        }
+
+                        if (!deepResearchState.isRunning && !refreshing) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.runDeepResearch(overwriteExisting = true) { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Auch bestehende Felder & Cover neu abgleichen",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+
+                        val report = deepResearchState.lastReport
+                        if (report != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (report.updatedFields.isNotEmpty()) {
+                                                "Ergebnis: ${report.updatedFields.size} Punkte ergänzt"
+                                            } else {
+                                                "Abgleich abgeschlossen"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.dismissResearchReport() },
+                                            modifier = Modifier.size(22.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Schließen",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                    if (report.sourcesUsed.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            report.sourcesUsed.forEach { src ->
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                                ) {
+                                                    Text(
+                                                        text = src,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (report.updatedFields.isNotEmpty()) {
+                                            "Neu ergänzt: ${report.updatedFields.joinToString(" · ")}"
+                                        } else {
+                                            "Alle gefundenen Katalogdaten waren bereits vorhanden."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        if (deepResearchState.error != null) {
+                            Text(
+                                text = deepResearchState.error!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -754,6 +982,36 @@ fun BookDetailScreen(
                         )
                         // B) Übergeordnetes Buch-Universum (separat!)
                         InfoRow("Buch-Universum / Welt", current.universeName.ifBlank { "–" })
+
+                        // Reihen-Lücken-Hinweis („Band 2 fehlt in deiner Bibliothek!“)
+                        val sp = seriesProgress
+                        if (sp != null && sp.hasGap) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = sp.gapSummary(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
 
                         // Weitere Bände derselben Reihe im Regal
                         if (current.seriesName.isNotBlank() && seriesBooks.isNotEmpty()) {

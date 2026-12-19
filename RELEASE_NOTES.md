@@ -1,3 +1,33 @@
+## Gideon's Bücherwelt v2.0.0 – Editorial GUI-Update, Tiefenstatistik 2.0 & Multi-Quellen-Buchrecherche
+
+### 🎨 Nano Banana 3 Editorial GUI-Update (Startseite & Design-System)
+- **7 maßgeschneiderte Illustrationen (Light & Dark Mode)**: Neue, leichtgewichtige WebP-Artworks für Startseite, Statistikseite, leere Regale, Lese-DNA-Exlibris und Buchrecherche – abgestimmt auf das warme Pergament-/Espresso-Theme (`LocalIsDarkTheme` folgt automatisch der App-Einstellung).
+- **Startseite (`Bibliothek`) komplett überarbeitet**:
+  - Atmosphärischer **Editorial Hero-Banner** mit Playfair-Display-Typografie, Leser-Archetyp, Schnellaktionen und interaktiven **Live-Bibliotheks-Pulse-Pills** (*Gelesen · Aktuell · SuB · editierbares Jahresziel*).
+  - Neues **„Aktuell am Lesen“-Spotlight** mit animiertem Fortschrittsbalken, Ein-Tipp-Buttons (**+10 S. / +25 S.**) und interaktivem **Schnell-Fortschritt-Dialog** (Slider, Seiteneingabe, „Als gelesen markieren“).
+  - **Raster- & Listenansicht** umschaltbar (gespeichert), verfeinerte Such- & Smart-Filter-Leiste, überarbeitete `BookCard`/`BookListCard` mit Cover-Fortschrittsbalken, Reihen- & KI-Fit-Badges sowie polierte Bottom-Navigation mit sanftem Tab-Übergang.
+
+### 📊 Gehaltvolle Statistik 2.0 („Lese-Chronik & Lese-DNA“)
+- **Interaktiver Zeitraum-Filter**: Umschalten zwischen **Alle Zeit**, **Aktuelles Jahr** und **Vorjahr** inkl. Vorjahresvergleich (YoY) direkt unter dem neuen Statistik-Hero-Banner.
+- **Lese-Tempo & Rhythmus**: Seiten/Tag, Ø & Median-Lesedauer pro Buch, schnellstes vs. langsamstes Buch, 12-Monats-Verlauf (Bücher & Seiten mit Tipp-Inspektion und YoY-Linie), bester Lesemonat, Wochentags- & Jahreszeiten-Muster, Monats-Streaks sowie Konsistenz-Score (0–100).
+- **Lese-DNA & Geschmacks-Kalibrierung**: Bewertungs-Histogramm (5★–1★), 5★- & Abbruch-Quote, Kritiker-Profil, **Genre-Qualität-vs.-Quantität-Matrix** (meistgelesenes Genre & „Sweet-Spot“-Genre), **Trope-Affinität** (4★+-Favoriten vs. Enttäuschungen) und Spice-Bewertungs-Korrelation.
+- **Buchlängen-Profil & Komfortzone**: Verteilung & Ø-Bewertung für Kurz (<250 S.), Mittel (250–450 S.), Lang (450–650 S.) und Episch (650+ S.) plus kürzestes & längstes Buch.
+- **SuB-Gesundheit & Prognose**: Ungelesene Seiten & Lesestunden, tempo-basierte **SuB-Reichweiten-Prognose**, älteste „Staubfänger“, Zuwachs-vs.-Abschluss-Bilanz und Übersicht laufender Bücher.
+- **Reihen- & Autoren-Tiefe**: Reihen-Abschlussquote, offene Reihen mit nächstem Band & Lücken-Warnung, Autoren-Bestenliste und Treue-Index.
+- **Persönliche Erkenntnisse & Meilensteine**: Datengestützte Lese-Insights, **Bücherturm in Metern**, Klassiker-Äquivalent, 5★-Schatzkammer und **7 neue Jetpack-Compose-Canvas-Diagramme**.
+
+### 🧠 Buchrecherche & App-Intelligenz 3.0
+- **Multi-Quellen-Tiefenrecherche**: Parallele Abfrage & intelligente, vertrauensbewertete Zusammenführung (`MetadataFusion`) aus **Deutscher Nationalbibliothek (DNB MARC21 + Inhaltstext)**, **Wikidata & Wikipedia (DE/EN)**, **Open Library (Editions + Works)**, **Apple Books (DE/US)**, **Google Books**, **Goodreads** sowie **schema.org/Book** (CAPTCHA-frei).
+- **Präzisere Buchdaten ohne Verwechslungen**: Priorität für deutsche Klappentexte, **Band-Verwechslungsschutz** (Band 2 überschreibt nicht Band 1), realistische Seiten-/Jahr-Validierung, erweiterte Reihen-/Band-Erkennung (inkl. DNB-Format, römische Ziffern & Wortzahlen) sowie normalisierte deutsche Genres/Subgenres.
+- **Faktenbasierte KI- & Offline-Anreicherung**: Deterministische Erkennung aller **72 Tropes**, Genres, Stimmungen & Pacing plus faktenbasierte **KI-Tiefenrecherche** (speist reale Katalog-/Wikidata-Fakten in das LLM, damit fehlende Punkte ohne Halluzination ergänzt werden).
+- **Transparente Recherche-UX**: Neue **„Weitere Punkte recherchieren“-Karte** in Buchdetails und beim Hinzufügen – zeigt fehlende Felder, Fortschritt, gefundene Quellen und neu ergänzte Angaben, schützt eigene Einträge standardmäßig und warnt bei **Reihenlücken** (*„Band X fehlt in deiner Bibliothek!“*).
+- **Schlauere Offline-Suche & SuB-Empfehlungen**: Exakte Seitenzahl-Filter (`unter 300 seiten`, `zwischen 200 und 400`), Negationen (`kein romance`, `ohne fantasy`), Reihen-/Einzelband-Intents sowie erklärbare **„Als Nächstes lesen“-Empfehlungen**.
+
+### 🧪 Qualität & Tests
+- Neue pure-JVM **JUnit-4-Testsuite (20 Tests)** für Statistik-Engine, Reihen-/Band-Erkennung, Metadaten-Fusion, Genre-/Trope-Ableitung und Smart-Suche – automatisch ausgeführt in der CI-Pipeline.
+
+---
+
 ## Gideon's Bücherwelt v1.8.1 – ASIN-Suche & KI-Buchdaten korrigiert (Bugfix-Release)
 
 ### 🔢 ASIN-Suche liefert endlich das richtige Buch
